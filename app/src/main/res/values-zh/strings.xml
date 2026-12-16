@@ -146,4 +146,34 @@
         <item>通话结束</item>
         <item>发现问题</item>
     </string-array>
+    <string name="it_title">互操作测试</string>
+    <string name="it_eng_menu">工程菜单</string>
+    <string name="it_eng_hint">如果没打开，请在拨号盘输入 *#*#4636#*#*（手机信息 → 设置首选网络类型）。部分品牌用自己的代码。</string>
+    <string name="it_open_settings">网络设置</string>
+    <string name="it_close">关闭</string>
+    <string name="it_rounds">测几轮？</string>
+    <string name="it_rounds_n">%1$d 轮（去+回）</string>
+    <string name="it_sr_opt">%1$d 轮，每轮空闲 %2$d 秒</string>
+    <string name="it_round">第 %1$d / %2$d 轮</string>
+    <string name="it_go_legacy">把手机切到仅 2G/3G（工程菜单选 WCDMA only / GSM only，或在设置里选 3G/2G）。应用会自动识别切换。</string>
+    <string name="it_back_lte">现在切回 LTE（或 5G）优先。</string>
+    <string name="it_go_lte">把手机从 5G SA 切到 4G（关闭 5G / 选 LTE 优先）。应用会自动识别切换。</string>
+    <string name="it_back_sa">现在重新打开 5G（NR / SA 优先）。</string>
+    <string name="it_measuring">已切到 %1$s · 正在测注册和数据恢复…</string>
+    <string name="it_mobility">走动或开车穿过小区边界、进出电梯。应用统计切换次数和数据中断。完成后点“停止”。</string>
+    <string name="it_call">现在拨一个电话（任意号码，比如语音信箱），通话至少 20 秒再挂断。</string>
+    <string name="it_in_call">通话中… 准备好后挂断。</string>
+    <string name="it_after_call">已挂断 · 等待手机返回原制式…</string>
+    <string name="it_sr_wait">第 %1$d / %2$d 轮 · 手机保持静止，不要用其他应用 · %3$d 秒</string>
+    <string name="it_no_data">移动数据不可用，请打开后再试。</string>
+    <string name="it_summary">汇总</string>
+    <string name="it_saved">已保存到测试历史和时间线。</string>
+    <string name="it_graph_legend">最近 60 秒，每 250 ms 探测一次 · 绿 = 时延 · 红 = 无数据 · 紫 = 制式/小区变化</string>
+    <string-array name="it_scenarios">
+        <item>4G ⇄ 2G/3G 往返（空闲态）</item>
+        <item>5G SA ⇄ 4G 往返（空闲态）</item>
+        <item>移动中切换（数据中断）</item>
+        <item>通话回落（CSFB / EPS Fallback / SRVCC）</item>
+        <item>空闲→连接态时延（Service Request）</item>
+    </string-array>
 </resources>

@@ -355,7 +355,7 @@ class ServiceTests(private val context: Context) {
     }
 
     /** One DNS query; returns (ms, rcode, answer count) or null on timeout (tries each server). */
-    private fun dnsQuery(net: Network, servers: List<InetAddress>, name: String, qtype: Int): Triple<Int, Int, Int>? {
+    internal fun dnsQuery(net: Network, servers: List<InetAddress>, name: String, qtype: Int): Triple<Int, Int, Int>? {
         val id = Random.nextInt(0, 0xFFFF)
         val q = java.io.ByteArrayOutputStream().apply {
             write(id shr 8); write(id and 0xFF)

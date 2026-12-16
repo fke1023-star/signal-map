@@ -115,13 +115,18 @@ class MainActivity : AppCompatActivity() {
                 menu.add(0, 1, 0, R.string.speed_title)
                 menu.add(0, 2, 1, R.string.svc_title)
                 menu.add(0, 3, 2, R.string.svc_servers)
-                menu.add(0, 4, 3, R.string.svc_history)
+                menu.add(0, 5, 2, R.string.it_title)
+                menu.add(0, 3, 3, R.string.svc_servers)
+                menu.add(0, 4, 4, R.string.svc_history)
+                menu.add(0, 6, 5, R.string.it_eng_menu)
                 setOnMenuItemClickListener {
                     when (it.itemId) {
                         1 -> confirmSpeedTest()
                         2 -> confirmServiceTests()
                         3 -> editServers()
                         4 -> showHistory()
+                        5 -> chooseInterop()
+                        6 -> openEngineeringMenu()
                     }
                     true
                 }
@@ -540,6 +545,116 @@ class MainActivity : AppCompatActivity() {
             }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
+    }
+
+    // ---------------- interworking tests ----------------
+
+    private fun openEngineeringMenu() {
+        val candidates = listOf(
+            android.content.ComponentName("com.android.settings", "com.android.settings.RadioInfo"),
+            android.content.ComponentName("com.android.phone", "com.android.phone.settings.RadioInfo"),
+            android.content.ComponentName("com.android.settings", "com.android.settings.TestingSettings")
+        )
+        for (c in candidates) {
+            try { startActivity(android.content.Intent().setComponent(c)); return } catch (e: Exception) { }
+        }
+        // Not allowed on this phone: open the dialer with the code typed in.
+        try {
+            startActivity(android.content.Intent(android.content.Intent.ACTION_DIAL,
+                android.net.Uri.parse("tel:" + android.net.Uri.encode("*#*#4636#*#*"))))
+        } catch (e: Exception) { }
+        Snackbar.make(b.root, R.string.it_eng_hint, Snackbar.LENGTH_LONG).setAnchorView(b.bottomPanel).show()
+    }
+
+    private fun openNetworkSettings() {
+        for (a in listOf(android.provider.Settings.ACTION_DATA_ROAMING_SETTINGS,
+                android.provider.Settings.ACTION_NETWORK_OPERATOR_SETTINGS,
+                android.provider.Settings.ACTION_WIRELESS_SETTINGS)) {
+            try { startActivity(android.content.Intent(a)); return } catch (e: Exception) { }
+        }
+    }
+
+    private fun chooseInterop() {
+        if (!hasLocation()) {
+            permLauncher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.READ_PHONE_STATE))
+            return
+        }
+        val names = resources.getStringArray(R.array.it_scenarios)
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.it_title)
+            .setItems(names) { _, i ->
+                val sc = Scenario.values()[i]
+                when (sc) {
+                    Scenario.LEGACY_RT, Scenario.SA_RT -> {
+                        val opts = intArrayOf(1, 3, 5, 10)
+                        MaterialAlertDialogBuilder(this)
+                            .setTitle(R.string.it_rounds)
+                            .setItems(opts.map { getString(R.string.it_rounds_n, it) }.toTypedArray()) { _, j ->
+                                runInterop(sc, opts[j], 0)
+                            }.show()
+                    }
+                    Scenario.SR -> {
+                        val opts = listOf(3 to 15, 5 to 20, 5 to 40)
+                        MaterialAlertDialogBuilder(this)
+                            .setTitle(R.string.it_rounds)
+                            .setItems(opts.map { getString(R.string.it_sr_opt, it.first, it.second) }.toTypedArray()) { _, j ->
+                                runInterop(sc, opts[j].first, opts[j].second)
+                            }.show()
+                    }
+                    else -> runInterop(sc, 1, 0)
+                }
+            }
+            .show()
+    }
+
+    private fun runInterop(sc: Scenario, rounds: Int, idle: Int) {
+        val dp = resources.displayMetrics.density
+        val runner = InteropRunner(this, lifecycleScope)
+        val instr = TextView(this).apply { textSize = 15f; setTypeface(typeface, android.graphics.Typeface.BOLD) }
+        val status = TextView(this).apply { textSize = 12f; typeface = android.graphics.Typeface.MONOSPACE }
+        val graph = LatencyGraph(this)
+        val legend = TextView(this).apply { textSize = 11f; setText(R.string.it_graph_legend) }
+        val results = TextView(this).apply { textSize = 12f; setTextIsSelectable(true) }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding((20 * dp).toInt(), (8 * dp).toInt(), (20 * dp).toInt(), (8 * dp).toInt())
+            addView(instr); addView(status.apply { setPadding(0, (6 * dp).toInt(), 0, (6 * dp).toInt()) })
+            addView(graph); addView(legend)
+            addView(results.apply { setPadding(0, (8 * dp).toInt(), 0, 0) })
+        }
+        val dialog = MaterialAlertDialogBuilder(this)
+            .setTitle(resources.getStringArray(R.array.it_scenarios)[sc.ordinal])
+            .setView(android.widget.ScrollView(this).apply { addView(box) })
+            .setCancelable(false)
+            .setPositiveButton(R.string.stop, null)
+            .setNeutralButton(R.string.it_open_settings, null)
+            .setNegativeButton(R.string.it_eng_menu, null)
+            .show()
+        val pos = dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE)
+        val neu = dialog.getButton(android.content.DialogInterface.BUTTON_NEUTRAL)
+        val neg = dialog.getButton(android.content.DialogInterface.BUTTON_NEGATIVE)
+        pos.setOnClickListener {
+            if (runner.ui.value.running) runner.stop() else { runner.close(); dialog.dismiss() }
+        }
+        neu.setOnClickListener { openNetworkSettings() }
+        neg.setOnClickListener { openEngineeringMenu() }
+        val job = lifecycleScope.launch {
+            runner.ui.collect { u ->
+                instr.text = u.instruction
+                status.text = u.status
+                graph.setData(u.samples, u.marks)
+                results.text = buildString {
+                    append(u.lines.joinToString("\n\n"))
+                    u.summary?.let { append("\n\n").append(getString(R.string.it_summary)).append("\n").append(it) }
+                    if (!u.running && u.lines.isNotEmpty()) append("\n\n").append(getString(R.string.it_saved))
+                }
+                neu.visibility = if (u.showSettingsButtons) View.VISIBLE else View.GONE
+                neg.visibility = if (u.showSettingsButtons) View.VISIBLE else View.GONE
+                pos.setText(if (u.running) R.string.stop else R.string.it_close)
+            }
+        }
+        dialog.setOnDismissListener { job.cancel(); runner.close() }
+        runner.start(sc, rounds, idle)
     }
 
     // ---------------- timeline / markers / export / clock ----------------

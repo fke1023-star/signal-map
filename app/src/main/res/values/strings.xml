@@ -146,4 +146,34 @@
         <item>Call ended</item>
         <item>Problem seen</item>
     </string-array>
+    <string name="it_title">Interworking tests</string>
+    <string name="it_eng_menu">Engineering menu</string>
+    <string name="it_eng_hint">If the menu did not open, dial *#*#4636#*#* (Phone information → set preferred network type). Some brands use their own code.</string>
+    <string name="it_open_settings">Network settings</string>
+    <string name="it_close">Close</string>
+    <string name="it_rounds">How many rounds?</string>
+    <string name="it_rounds_n">%1$d round(s) (there and back)</string>
+    <string name="it_sr_opt">%1$d rounds, %2$d s idle each</string>
+    <string name="it_round">Round %1$d of %2$d</string>
+    <string name="it_go_legacy">Switch the phone to 2G/3G only (engineering menu: WCDMA only / GSM only, or settings: 3G/2G). The app detects the change by itself.</string>
+    <string name="it_back_lte">Now switch back to LTE (or 5G) preferred.</string>
+    <string name="it_go_lte">Switch the phone from 5G SA to 4G (turn off 5G / set LTE preferred). The app detects the change by itself.</string>
+    <string name="it_back_sa">Now switch 5G back on (NR / SA preferred).</string>
+    <string name="it_measuring">Changed to %1$s · measuring registration and data recovery…</string>
+    <string name="it_mobility">Walk or drive through cell borders / into a lift. The app counts handovers and data gaps. Tap Stop when done.</string>
+    <string name="it_call">Make a phone call now (any number, e.g. voicemail). Keep it at least 20 s, then hang up.</string>
+    <string name="it_in_call">Call in progress… hang up when ready.</string>
+    <string name="it_after_call">Call ended · waiting for the phone to return…</string>
+    <string name="it_sr_wait">Round %1$d of %2$d · keep the phone still and don’t use other apps · %3$d s</string>
+    <string name="it_no_data">Mobile data is not available. Turn it on and try again.</string>
+    <string name="it_summary">Summary</string>
+    <string name="it_saved">Saved to Test history and the timeline.</string>
+    <string name="it_graph_legend">Last 60 s, probe every 250 ms · green = latency · red = no data · purple = mode/cell change</string>
+    <string-array name="it_scenarios">
+        <item>4G ⇄ 2G/3G round trip (idle)</item>
+        <item>5G SA ⇄ 4G round trip (idle)</item>
+        <item>Handover while moving (data gaps)</item>
+        <item>Call fallback (CSFB / EPS Fallback / SRVCC)</item>
+        <item>Idle → connected delay (Service Request)</item>
+    </string-array>
 </resources>
