@@ -97,4 +97,53 @@
     <string name="svc_cfg_ftp_file">FTP 下载文件</string>
     <string name="svc_cfg_ftp_up">FTP 上传目录（留空则不测上传）</string>
     <string name="svc_cfg_sftp_file">SFTP 下载文件</string>
+    <string name="log_button">记录</string>
+    <string name="mark_button">标记</string>
+    <string name="timeline_title">事件时间线</string>
+    <string name="timeline_empty">还没有记录。开始测量后，时间线会自动记录。</string>
+    <string name="timeline_hide_cells">隐藏小区变化</string>
+    <string name="timeline_not_running">当前没在测量：时间线只在测量时记录。</string>
+    <string name="mark_title">打标记</string>
+    <string name="mark_custom">自定义…</string>
+    <string name="mark_added">已标记 %1$s · %2$s</string>
+    <string name="export_session">导出本次测量报告</string>
+    <string name="export_day">导出最近 24 小时</string>
+    <string name="export_share">分享报告</string>
+    <string name="clock_sync">立即校准时钟</string>
+    <string name="clock_line">时钟：手机比网络时间偏差 %1$+d ms（往返 %2$d ms，%3$s），时间线已按此校正。</string>
+    <string name="clock_unsynced">时钟尚未校准（开始测量时会自动校准）。</string>
+    <string name="clock_failed">时钟校准失败（NTP 无响应）。</string>
+    <string name="details_cell">服务小区</string>
+    <string name="reg_ps">PS 域：%1$s（%2$s）</string>
+    <string name="reg_cs">CS 域：%1$s（%2$s）</string>
+    <string name="reg_registered">已注册</string>
+    <string name="reg_roaming">已注册（漫游）</string>
+    <string name="reg_searching">搜网中</string>
+    <string name="reg_denied">未注册/被拒</string>
+    <string name="reg_needs_11">CS/PS 域注册状态需要安卓 11 及以上。</string>
+    <string name="k_session">会话</string>
+    <string name="k_clock">时钟</string>
+    <string name="k_mode">制式</string>
+    <string name="k_service">服务状态</string>
+    <string name="k_reg">注册</string>
+    <string name="k_cell">小区</string>
+    <string name="k_area">TAC/LAC</string>
+    <string name="k_ip">IP</string>
+    <string name="k_pdu">PDU</string>
+    <string name="k_call">通话</string>
+    <string name="k_probe">数据探测</string>
+    <string name="k_event">事件</string>
+    <string name="k_infer">推断流程</string>
+    <string name="k_mark">标记</string>
+    <string name="k_other">其他</string>
+    <string-array name="mark_presets">
+        <item>测试步骤开始</item>
+        <item>测试步骤结束</item>
+        <item>已在设置里切换网络模式</item>
+        <item>进入电梯/地库</item>
+        <item>离开电梯/地库</item>
+        <item>开始拨打电话</item>
+        <item>通话结束</item>
+        <item>发现问题</item>
+    </string-array>
 </resources>

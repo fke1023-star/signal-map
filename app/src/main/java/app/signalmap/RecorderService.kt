@@ -103,12 +103,126 @@ class RecorderService : Service() {
 
     private fun save(e: NetEvent) = scope.launch {
         EventStore.add(e)
+        Timeline.add(Kind.EVENT, when (e.type) {
+            EventType.NO_SERVICE -> "No service for ${e.durationSec} s"
+            EventType.FALLBACK -> "Fallback ${e.fromMode} -> ${e.toMode} (lasted >10 s)"
+            EventType.DATA_FAIL -> "Data not working while in service, RSRP ${e.rsrp ?: "?"} dBm (${e.detail ?: ""}) - suspect core/transport"
+            else -> "PDU session: ${e.detail?.substringBefore(" | ipv4=") ?: ""}"
+        }, monitor.mode)
         _status.value = _status.value.copy(events = _status.value.events + 1)
     }
 
+    // ---- state for inferring procedures ----
+    private var callStartAt = 0L
+    private var callEndAt = 0L
+    private var callStartMode: String? = null
+    private var probeFailSince = 0L
+    private var probeFails = 0
+
+    private fun tl(kind: String, text: String) = scope.launch { Timeline.add(kind, text, monitor.mode) }
+
+    private fun label(m: String?) = when (m) {
+        Mode.SA -> "5G SA"; Mode.NSA -> "5G NSA"; Mode.LTE -> "LTE"; Mode.LEGACY -> "2G/3G"; Mode.NONE -> "no service"
+        else -> m ?: "?"
+    }
+
+    /** Waits a few seconds after a mode change, then says which 3GPP procedure it most likely was. */
+    private fun inferAfter(from: String, to: String) {
+        val ipBefore = monitor.ips
+        val areaBefore = monitor.cell?.area
+        val now = System.currentTimeMillis()
+        val inCall = monitor.callState != android.telephony.TelephonyManager.CALL_STATE_IDLE
+        val callAge = if (inCall) now - callStartAt else -1L
+        val sinceCallEnd = if (!inCall && callEndAt > 0) now - callEndAt else -1L
+        scope.launch {
+            delay(6_000)
+            val ipAfter = monitor.ips
+            val areaAfter = monitor.cell?.area
+            val ipNote = when {
+                ipBefore.isEmpty() || ipAfter.isEmpty() -> "IP continuity unknown (mobile data not connected)"
+                ipBefore == ipAfter -> "IP kept"
+                ipBefore.intersect(ipAfter.toSet()).isNotEmpty() -> "IP partly kept (${ipBefore.size}->${ipAfter.size} addresses)"
+                else -> "IP CHANGED"
+            }
+            val ipKept = ipNote.startsWith("IP kept") || ipNote.startsWith("IP partly")
+            val ipChanged = ipNote == "IP CHANGED"
+            val area = if (areaBefore != areaAfter) " · area $areaBefore -> $areaAfter" else ""
+            val lte = setOf(Mode.LTE, Mode.NSA)
+            val text = when {
+                (from == Mode.NSA && to == Mode.LTE) || (from == Mode.LTE && to == Mode.NSA) ->
+                    "EN-DC secondary node (SgNB) ${if (to == Mode.NSA) "added" else "released"}; still on EPC, no core mobility procedure"
+                callAge in 0..15_000 && from in lte && to == Mode.LEGACY ->
+                    "CSFB: fallback to CS domain for the call via SGs (call started ${callAge / 1000} s before)"
+                callAge > 15_000 && (from in lte || from == Mode.SA) && to == Mode.LEGACY ->
+                    "SRVCC: PS->CS session transfer during the call (Sv / IMS domain transfer)"
+                callAge in 0..15_000 && from == Mode.SA && to in lte ->
+                    "EPS Fallback: VoNR not used, call moved to LTE for VoLTE (${callAge / 1000} s after call start)"
+                sinceCallEnd in 0..180_000 && rankOf(to) > rankOf(from) ->
+                    "Return after call to ${label(to)} in ${sinceCallEnd / 1000} s (fast return / return policy)"
+                from == Mode.NONE ->
+                    "Service regained on ${label(to)}; $ipNote${if (ipChanged) " -> re-attach / new PDN" else ""}"
+                to == Mode.NONE -> return@launch
+                from == Mode.SA && to in lte ->
+                    "5GC -> EPC interworking (TAU or HO). $ipNote" +
+                            if (ipKept) " -> N26 / context mapping OK" else if (ipChanged) " -> likely no N26: re-attach / new PDN" else ""
+                from in lte && to == Mode.SA ->
+                    "EPC -> 5GC interworking (Registration or HO). $ipNote" +
+                            if (ipKept) " -> context mapping OK" else if (ipChanged) " -> new PDU session" else ""
+                (from in lte || from == Mode.SA) && to == Mode.LEGACY ->
+                    "4G/5G -> 2G/3G: RAU at SGSN (none if ISR active). $ipNote" +
+                            if (ipKept) " -> PDP context transfer OK (S3/Gn)" else if (ipChanged) " -> context transfer failed or re-attach: check SGSN-MME (S3/Gn)" else ""
+                from == Mode.LEGACY && (to in lte || to == Mode.SA) ->
+                    "2G/3G -> ${label(to)}: TAU with mapped GUTI. $ipNote" +
+                            if (ipKept) " -> context transfer OK" else if (ipChanged) " -> re-attach / new PDN" else ""
+                else -> "${label(from)} -> ${label(to)}. $ipNote"
+            }
+            Timeline.add(Kind.INFER, "Inferred: $text$area", monitor.mode)
+        }
+    }
+
+    private fun rankOf(m: String?) = rank(m)
+
     private val monitorListener = object : NetworkMonitor.Listener {
+        override fun onRegChanged(old: RegState?, new: RegState) {
+            tl(Kind.REG, if (old == null) "$new" else "${new.domain}: ${old.state}${if (old.rat.isNotEmpty()) " (${old.rat})" else ""} -> ${new.state}${if (new.rat.isNotEmpty()) " (${new.rat})" else ""}")
+        }
+
+        override fun onCellChanged(old: ServingCell?, new: ServingCell) {
+            tl(Kind.CELL, new.desc)
+            if (old?.area != null && new.area != null && old.area != new.area &&
+                old.area.take(3) == new.area.take(3)) {
+                val proc = if (new.area.startsWith("TAC")) (if (monitor.mode == Mode.SA) "Mobility Registration Update" else "TAU")
+                           else "LAU/RAU"
+                tl(Kind.AREA, "${old.area} -> ${new.area} (inferred: $proc)")
+            }
+        }
+
+        override fun onIpChanged(old: List<String>, new: List<String>) {
+            tl(Kind.IP, "${if (old.isEmpty()) "none" else old.joinToString(" ")} -> ${if (new.isEmpty()) "none" else new.joinToString(" ")}")
+        }
+
+        override fun onCallState(state: Int) {
+            val now = System.currentTimeMillis()
+            when (state) {
+                android.telephony.TelephonyManager.CALL_STATE_RINGING,
+                android.telephony.TelephonyManager.CALL_STATE_OFFHOOK -> {
+                    if (callStartAt == 0L || callEndAt > callStartAt) {
+                        callStartAt = now; callStartMode = monitor.mode
+                    }
+                    val what = if (state == android.telephony.TelephonyManager.CALL_STATE_RINGING) "Incoming call ringing" else "Call active (off-hook)"
+                    tl(Kind.CALL, "$what · data ${label(monitor.mode)} · voice RAT ${monitor.voiceRat().ifEmpty { "?" }}")
+                }
+                else -> {
+                    callEndAt = now
+                    tl(Kind.CALL, "Call ended after ${(now - callStartAt) / 1000} s · data ${label(monitor.mode)}")
+                }
+            }
+        }
+
         override fun onModeChanged(from: String, to: String) {
             _status.value = _status.value.copy(mode = to)
+            tl(Kind.MODE, "${label(from)} -> ${label(to)}")
+            inferAfter(from, to)
             if (to == Mode.NONE || from == Mode.NONE) return       // handled as no-service
             if (rank(to) < rank(from)) {
                 // Count it only if it lasts 10 s (filters idle-mode EN-DC flicker).
@@ -123,6 +237,7 @@ class RecorderService : Service() {
         }
 
         override fun onServiceChanged(inService: Boolean) {
+            tl(Kind.SERVICE, if (inService) "In service" else "Out of service / emergency only")
             if (!inService) {
                 if (noServiceSince == null) noServiceSince = System.currentTimeMillis()
             } else {
@@ -144,6 +259,7 @@ class RecorderService : Service() {
                     append(" | cgnat=").append(info.cgnat)
                     eg?.let { append(" | egress=${it.ip} ${it.org ?: ""} ${it.city ?: ""} ${it.country ?: ""}") }
                 }
+                Timeline.add(Kind.PDU, detail, monitor.mode)
                 val lastSig = EventStore.events.value.lastOrNull { it.type == EventType.PDU_CHANGE }
                     ?.detail?.substringBefore(" | ")
                 if (lastSig != info.signature) save(event(EventType.PDU_CHANGE, detail = detail))
@@ -164,6 +280,7 @@ class RecorderService : Service() {
         reader = SignalReader(this)
         LocalStore.init(this)
         EventStore.init(this)
+        Timeline.init(this)
         monitor = NetworkMonitor(this)
         createChannel()
     }
@@ -185,7 +302,18 @@ class RecorderService : Service() {
         if (_status.value.running) return START_STICKY
 
         _status.value = RecorderStatus(running = true)
-        monitor.start(monitorListener)
+        Timeline.startSession()
+        scope.launch {
+            val c = ClockSync.sync()
+            Timeline.add(Kind.SESSION, "Measuring started · ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} · Android ${android.os.Build.VERSION.RELEASE} · period ${Settings.periodSec(this@RecorderService)} s")
+            Timeline.add(Kind.CLOCK, c?.let { "Clock aligned with ${it.server}: phone offset ${it.offsetMs} ms, RTT ${it.rttMs} ms" }
+                ?: "Clock NOT aligned (no NTP reply); phone time used")
+            monitor.start(monitorListener)
+            while (isActive) {                       // re-align every 15 min
+                delay(15 * 60_000L)
+                ClockSync.sync()?.let { Timeline.add(Kind.CLOCK, "Clock re-aligned: offset ${it.offsetMs} ms, RTT ${it.rttMs} ms") }
+            }
+        }
 
         // Measure on a fixed timer: every period, take the newest GPS fix and the signal, save it.
         scope.launch {
@@ -219,6 +347,7 @@ class RecorderService : Service() {
     }
 
     private suspend fun measureOnce(periodMs: Long) {
+        monitor.pollServiceState()
         monitor.updateMode()
         val mode = monitor.mode
         // Tag 5G readings with SA / NSA so the map can show SA coverage on its own.
@@ -277,6 +406,14 @@ class RecorderService : Service() {
             lastProbeMs = if (r.ok) r.ms else null,
             lastProbeError = r.error
         )
+        if (!r.ok) {
+            if (probeFails == 0) probeFailSince = System.currentTimeMillis()
+            probeFails++
+            tl(Kind.PROBE, "Data probe FAILED (${r.error ?: "?"}) · RSRP ${best ?: "?"} dBm")
+        } else if (probeFails > 0) {
+            tl(Kind.PROBE, "Data recovered after $probeFails failed probe(s), ~${(System.currentTimeMillis() - probeFailSince) / 1000} s · ${r.ms} ms")
+            probeFails = 0
+        }
         if (!r.ok && monitor.inService && best != null && best >= -110) {
             save(event(EventType.DATA_FAIL, detail = r.error))
         }
@@ -314,6 +451,7 @@ class RecorderService : Service() {
             val dur = ((System.currentTimeMillis() - since) / 1000).toInt()
             if (dur >= 3) kotlinx.coroutines.runBlocking { EventStore.add(event(EventType.NO_SERVICE, dur = dur)) }
         }
+        kotlinx.coroutines.runBlocking { Timeline.add(Kind.SESSION, "Measuring stopped", monitor.mode) }
         monitor.stop()
         fused.removeLocationUpdates(callback)
         scope.cancel()

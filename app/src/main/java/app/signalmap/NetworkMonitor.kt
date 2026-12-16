@@ -8,6 +8,12 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.os.Build
+import android.telephony.CellIdentity
+import android.telephony.CellIdentityGsm
+import android.telephony.CellIdentityLte
+import android.telephony.CellIdentityNr
+import android.telephony.CellIdentityWcdma
+import android.telephony.NetworkRegistrationInfo
 import android.telephony.PhoneStateListener
 import android.telephony.ServiceState
 import android.telephony.SubscriptionManager
@@ -62,6 +68,44 @@ data class PduInfo(
 
 data class Egress(val ip: String, val org: String?, val city: String?, val country: String?)
 
+/** Registration of one domain (CS or PS) as Android reports it (Android 11+). */
+data class RegState(val domain: String, val state: String, val rat: String) {
+    override fun toString() = "$domain $state${if (rat.isNotEmpty()) " ($rat)" else ""}"
+}
+
+/** Serving cell; [area] is TAC (4G/5G) or LAC (2G/3G): a change there means TAU / RAU / LAU. */
+data class ServingCell(val desc: String, val area: String?)
+
+fun ratName(t: Int): String = when (t) {
+    TelephonyManager.NETWORK_TYPE_NR -> "NR"
+    TelephonyManager.NETWORK_TYPE_LTE -> "LTE"
+    TelephonyManager.NETWORK_TYPE_UMTS, TelephonyManager.NETWORK_TYPE_HSDPA, TelephonyManager.NETWORK_TYPE_HSUPA,
+    TelephonyManager.NETWORK_TYPE_HSPA, TelephonyManager.NETWORK_TYPE_HSPAP, TelephonyManager.NETWORK_TYPE_TD_SCDMA -> "3G"
+    TelephonyManager.NETWORK_TYPE_GSM, TelephonyManager.NETWORK_TYPE_GPRS, TelephonyManager.NETWORK_TYPE_EDGE -> "2G"
+    TelephonyManager.NETWORK_TYPE_IWLAN -> "IWLAN"
+    TelephonyManager.NETWORK_TYPE_UNKNOWN -> ""
+    else -> "type$t"
+}
+
+private fun ok(v: Int) = v != Int.MAX_VALUE && v != android.telephony.CellInfo.UNAVAILABLE
+private fun okL(v: Long) = v != Long.MAX_VALUE && v != android.telephony.CellInfo.UNAVAILABLE_LONG
+
+fun describeCell(c: CellIdentity?): ServingCell? = when (c) {
+    is CellIdentityNr -> ServingCell(
+        "NR TAC ${c.tac.takeIf(::ok) ?: "?"} NCI ${c.nci.takeIf(::okL) ?: "?"} PCI ${c.pci.takeIf(::ok) ?: "?"} ARFCN ${c.nrarfcn.takeIf(::ok) ?: "?"}",
+        c.tac.takeIf(::ok)?.let { "TAC $it" })
+    is CellIdentityLte -> ServingCell(
+        "LTE TAC ${c.tac.takeIf(::ok) ?: "?"} CI ${c.ci.takeIf(::ok) ?: "?"} PCI ${c.pci.takeIf(::ok) ?: "?"} EARFCN ${c.earfcn.takeIf(::ok) ?: "?"}",
+        c.tac.takeIf(::ok)?.let { "TAC $it" })
+    is CellIdentityWcdma -> ServingCell(
+        "3G LAC ${c.lac.takeIf(::ok) ?: "?"} CID ${c.cid.takeIf(::ok) ?: "?"} PSC ${c.psc.takeIf(::ok) ?: "?"} UARFCN ${c.uarfcn.takeIf(::ok) ?: "?"}",
+        c.lac.takeIf(::ok)?.let { "LAC $it" })
+    is CellIdentityGsm -> ServingCell(
+        "2G LAC ${c.lac.takeIf(::ok) ?: "?"} CID ${c.cid.takeIf(::ok) ?: "?"} ARFCN ${c.arfcn.takeIf(::ok) ?: "?"}",
+        c.lac.takeIf(::ok)?.let { "LAC $it" })
+    else -> null
+}
+
 /**
  * Watches the DATA SIM: service state, SA/NSA/LTE mode, the mobile-data network (held open even
  * when Wi-Fi is on, so probes always go over mobile data) and its link properties.
@@ -72,6 +116,10 @@ class NetworkMonitor(private val context: Context) {
         fun onModeChanged(from: String, to: String)
         fun onServiceChanged(inService: Boolean)
         fun onPduChanged(info: PduInfo)
+        fun onRegChanged(old: RegState?, new: RegState) {}
+        fun onCellChanged(old: ServingCell?, new: ServingCell) {}
+        fun onIpChanged(old: List<String>, new: List<String>) {}
+        fun onCallState(state: Int) {}
     }
 
     private val cm = context.getSystemService(ConnectivityManager::class.java)
@@ -86,6 +134,53 @@ class NetworkMonitor(private val context: Context) {
     @Volatile var inService: Boolean = true; private set
     @Volatile private var nrOverride = false
     @Volatile private var lastPduSig: String? = null
+    @Volatile var cs: RegState? = null; private set
+    @Volatile var ps: RegState? = null; private set
+    @Volatile var cell: ServingCell? = null; private set
+    @Volatile var ips: List<String> = emptyList(); private set
+    @Volatile var callState: Int = TelephonyManager.CALL_STATE_IDLE; private set
+
+    private fun onRegistration(ss: ServiceState) {
+        if (Build.VERSION.SDK_INT < 30) return
+        for (nri in ss.networkRegistrationInfoList) {
+            if (nri.transportType != 1 /* WWAN */) continue
+            val domain = when (nri.domain) {
+                NetworkRegistrationInfo.DOMAIN_CS -> "CS"
+                NetworkRegistrationInfo.DOMAIN_PS -> "PS"
+                else -> continue
+            }
+            val state = when {
+                nri.isRegistered && nri.isRoaming -> "registered-roaming"
+                nri.isRegistered -> "registered"
+                nri.isSearching -> "searching"
+                else -> "not-registered/denied"
+            }
+            val r = RegState(domain, state, ratName(nri.accessNetworkTechnology))
+            val old = if (domain == "CS") cs else ps
+            if (r != old) {
+                if (domain == "CS") cs = r else ps = r
+                listener?.onRegChanged(old, r)
+            }
+            if (domain == "PS" && nri.isRegistered) describeCell(nri.cellIdentity)?.let { setCell(it) }
+        }
+    }
+
+    private fun setCell(c: ServingCell) {
+        val old = cell
+        if (c.desc != old?.desc) {
+            cell = c
+            listener?.onCellChanged(old, c)
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    fun voiceRat(): String = try { ratName(tm?.voiceNetworkType ?: 0) } catch (e: SecurityException) { "" }
+
+    /** Polled every tick too, in case no ServiceState callback came. */
+    @SuppressLint("MissingPermission")
+    fun pollServiceState() {
+        try { tm?.serviceState?.let { onRegistration(it) } } catch (e: SecurityException) { }
+    }
 
     private var http: OkHttpClient? = null
 
@@ -106,7 +201,16 @@ class NetworkMonitor(private val context: Context) {
                     inService = now
                     listener?.onServiceChanged(now)
                 }
+                onRegistration(ss)
                 updateMode()
+            }
+
+            @Deprecated("Deprecated in Java")
+            override fun onCallStateChanged(state: Int, phoneNumber: String?) {
+                if (state != callState) {
+                    callState = state
+                    listener?.onCallState(state)
+                }
             }
 
             @Deprecated("Deprecated in Java")
@@ -117,7 +221,7 @@ class NetworkMonitor(private val context: Context) {
                 updateMode()
             }
         }
-        var events = PhoneStateListener.LISTEN_SERVICE_STATE
+        var events = PhoneStateListener.LISTEN_SERVICE_STATE or PhoneStateListener.LISTEN_CALL_STATE
         if (Build.VERSION.SDK_INT >= 30) events = events or PhoneStateListener.LISTEN_DISPLAY_INFO_CHANGED
         try {
             @Suppress("DEPRECATION")
@@ -160,6 +264,12 @@ class NetworkMonitor(private val context: Context) {
 
     private fun onLink(lp: LinkProperties) {
         val info = pduOf(lp)
+        val now = (info.ipv4 + info.ipv6).sorted()
+        if (now != ips) {
+            val old = ips
+            ips = now
+            if (old.isNotEmpty() || now.isNotEmpty()) listener?.onIpChanged(old, now)
+        }
         if (info.signature != lastPduSig) {
             lastPduSig = info.signature
             listener?.onPduChanged(info)
@@ -253,18 +363,20 @@ class NetworkMonitor(private val context: Context) {
     /** One-off snapshot for the details screen (works without the recorder running). */
     data class Snapshot(
         val mode: String, val inService: Boolean, val probe: ProbeResult,
-        val pdu: PduInfo?, val egress: Egress?
+        val pdu: PduInfo?, val egress: Egress?,
+        val cs: RegState? = null, val ps: RegState? = null, val cell: ServingCell? = null
     )
 
     suspend fun snapshot(): Snapshot {
         start(null)
         withTimeoutOrNull(8_000L) { while (network == null) delay(200) }
         delay(500)
+        pollServiceState()
         updateMode()
         val p = probe()
         val pdu = pdu()
         val e = egress()
-        val snap = Snapshot(mode, inService, p, pdu, e)
+        val snap = Snapshot(mode, inService, p, pdu, e, cs, ps, cell)
         stop()
         return snap
     }

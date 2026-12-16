@@ -94,6 +94,7 @@ class MainActivity : AppCompatActivity() {
         LocalStore.init(this)
         SpeedStore.init(this)
         EventStore.init(this)
+        Timeline.init(this)
         b = ActivityMainBinding.inflate(layoutInflater)
         setContentView(b.root)
 
@@ -401,7 +402,28 @@ class MainActivity : AppCompatActivity() {
         }
         b.showEvents.isChecked = showEvents
         b.showEvents.setOnCheckedChangeListener { _, on -> showEvents = on; redraw() }
-        b.detailsButton.setOnClickListener { showDetails() }
+        b.detailsButton.setOnClickListener { v ->
+            android.widget.PopupMenu(this, v).apply {
+                menu.add(0, 1, 0, R.string.timeline_title)
+                menu.add(0, 2, 1, R.string.details_title)
+                menu.add(0, 3, 2, R.string.mark_title)
+                menu.add(0, 4, 3, R.string.export_session)
+                menu.add(0, 5, 4, R.string.export_day)
+                menu.add(0, 6, 5, R.string.clock_sync)
+                setOnMenuItemClickListener {
+                    when (it.itemId) {
+                        1 -> showTimeline()
+                        2 -> showDetails()
+                        3 -> showMarkDialog()
+                        4 -> exportReport(sessionOnly = true)
+                        5 -> exportReport(sessionOnly = false)
+                        6 -> syncClock()
+                    }
+                    true
+                }
+            }.show()
+        }
+        b.markButton.setOnClickListener { showMarkDialog() }
         b.metricGroup.check(R.id.metricCoverage)
         b.metricGroup.addOnButtonCheckedListener { _, id, checked ->
             if (!checked) return@addOnButtonCheckedListener
@@ -520,6 +542,167 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
+    // ---------------- timeline / markers / export / clock ----------------
+
+    private fun regLabel(r: RegState): String {
+        val st = getString(when (r.state) {
+            "registered" -> R.string.reg_registered
+            "registered-roaming" -> R.string.reg_roaming
+            "searching" -> R.string.reg_searching
+            else -> R.string.reg_denied
+        })
+        return getString(if (r.domain == "CS") R.string.reg_cs else R.string.reg_ps, st, r.rat.ifEmpty { "–" })
+    }
+
+    private fun kindColor(k: String): Int = when (k) {
+        Kind.EVENT -> Color.rgb(0xC6, 0x28, 0x28)
+        Kind.INFER -> Color.rgb(0x7B, 0x3F, 0xE4)
+        Kind.MODE, Kind.SERVICE -> Color.rgb(0x1A, 0x6E, 0x4A)
+        Kind.REG, Kind.AREA -> Color.rgb(0x15, 0x65, 0xC0)
+        Kind.MARK -> Color.rgb(0xD6, 0x12, 0x7E)
+        Kind.CALL -> Color.rgb(0xA8, 0x55, 0x1B)
+        Kind.PROBE -> Color.rgb(0xC7, 0x77, 0x00)
+        else -> Color.GRAY
+    }
+
+    private fun kindLabel(k: String) = getString(when (k) {
+        Kind.SESSION -> R.string.k_session; Kind.CLOCK -> R.string.k_clock; Kind.MODE -> R.string.k_mode
+        Kind.SERVICE -> R.string.k_service; Kind.REG -> R.string.k_reg; Kind.CELL -> R.string.k_cell
+        Kind.AREA -> R.string.k_area; Kind.IP -> R.string.k_ip; Kind.PDU -> R.string.k_pdu
+        Kind.CALL -> R.string.k_call; Kind.PROBE -> R.string.k_probe; Kind.EVENT -> R.string.k_event
+        Kind.INFER -> R.string.k_infer; Kind.MARK -> R.string.k_mark; else -> R.string.k_other
+    })
+
+    private fun renderTimeline(list: List<TimelineEntry>, hideCells: Boolean): CharSequence {
+        val sb = android.text.SpannableStringBuilder()
+        val shown = list.filter { !(hideCells && it.kind == Kind.CELL) }.takeLast(400).reversed()
+        if (shown.isEmpty()) return getString(R.string.timeline_empty)
+        for (e in shown) {
+            val start = sb.length
+            sb.append(Timeline.timeLocal(e.t)).append("  ")
+            val kStart = sb.length
+            sb.append(kindLabel(e.kind))
+            sb.setSpan(android.text.style.ForegroundColorSpan(kindColor(e.kind)), kStart, sb.length, 0)
+            sb.setSpan(android.text.style.StyleSpan(android.graphics.Typeface.BOLD), kStart, sb.length, 0)
+            sb.append("\n").append(e.text).append("\n\n")
+            sb.setSpan(android.text.style.TypefaceSpan("monospace"), start, kStart, 0)
+        }
+        return sb
+    }
+
+    private fun showTimeline() {
+        val dp = resources.displayMetrics.density
+        val header = TextView(this).apply {
+            textSize = 12f
+            setPadding((20 * dp).toInt(), (4 * dp).toInt(), (20 * dp).toInt(), (4 * dp).toInt())
+        }
+        val hide = CheckBox(this).apply { setText(R.string.timeline_hide_cells); isChecked = true; textSize = 12f }
+        val body = TextView(this).apply {
+            textSize = 13f
+            setTextIsSelectable(true)
+            setPadding((20 * dp).toInt(), (8 * dp).toInt(), (20 * dp).toInt(), (8 * dp).toInt())
+        }
+        val scroll = android.widget.ScrollView(this).apply { addView(body) }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(header)
+            addView(hide.also { (it.layoutParams as? LinearLayout.LayoutParams)?.marginStart = (16 * dp).toInt() })
+            addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, (resources.displayMetrics.heightPixels * 0.6).toInt()))
+        }
+        val dialog = MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.timeline_title)
+            .setView(box)
+            .setPositiveButton(android.R.string.ok, null)
+            .setNeutralButton(R.string.mark_title) { _, _ -> showMarkDialog() }
+            .show()
+        fun refresh() {
+            header.text = buildString {
+                append(ClockSync.last.value?.let { getString(R.string.clock_line, it.offsetMs, it.rttMs, it.server) }
+                    ?: getString(R.string.clock_unsynced))
+                if (!RecorderService.status.value.running) append("\n").append(getString(R.string.timeline_not_running))
+            }
+            body.text = renderTimeline(Timeline.entries.value, hide.isChecked)
+        }
+        hide.setOnCheckedChangeListener { _, _ -> refresh() }
+        val job = lifecycleScope.launch { Timeline.entries.collect { refresh() } }
+        dialog.setOnDismissListener { job.cancel() }
+    }
+
+    private fun showMarkDialog() {
+        val presets = resources.getStringArray(R.array.mark_presets)
+        val items = presets + getString(R.string.mark_custom)
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.mark_title)
+            .setItems(items) { _, i ->
+                if (i < presets.size) addMark(presets[i]) else {
+                    val input = android.widget.EditText(this).apply { isSingleLine = true }
+                    val dp = resources.displayMetrics.density
+                    val wrap = android.widget.FrameLayout(this).apply {
+                        setPadding((20 * dp).toInt(), (8 * dp).toInt(), (20 * dp).toInt(), 0); addView(input)
+                    }
+                    MaterialAlertDialogBuilder(this)
+                        .setTitle(R.string.mark_custom)
+                        .setView(wrap)
+                        .setPositiveButton(android.R.string.ok) { _, _ ->
+                            input.text.toString().trim().takeIf { it.isNotEmpty() }?.let { addMark(it) }
+                        }
+                        .setNegativeButton(android.R.string.cancel, null)
+                        .show()
+                }
+            }
+            .show()
+    }
+
+    private fun addMark(text: String) {
+        val t = ClockSync.now()          // stamp at tap time, not after the dialog
+        lifecycleScope.launch {
+            Timeline.add(Kind.MARK, text, RecorderService.status.value.mode, t)
+            Snackbar.make(b.root, getString(R.string.mark_added, Timeline.timeLocal(t), text), Snackbar.LENGTH_SHORT)
+                .setAnchorView(b.bottomPanel).show()
+        }
+    }
+
+    private fun syncClock() {
+        lifecycleScope.launch {
+            val r = ClockSync.sync()
+            val msg = r?.let { getString(R.string.clock_line, it.offsetMs, it.rttMs, it.server) } ?: getString(R.string.clock_failed)
+            if (r != null && RecorderService.status.value.running)
+                Timeline.add(Kind.CLOCK, "Clock aligned manually: offset ${r.offsetMs} ms, RTT ${r.rttMs} ms")
+            Snackbar.make(b.root, msg, Snackbar.LENGTH_LONG).setAnchorView(b.bottomPanel).show()
+        }
+    }
+
+    private fun exportReport(sessionOnly: Boolean) {
+        lifecycleScope.launch {
+            val list = if (sessionOnly) Timeline.sessionEntries(Timeline.session)
+                       else Timeline.since(ClockSync.now() - 24 * 3600_000L)
+            if (list.isEmpty()) {
+                Snackbar.make(b.root, R.string.timeline_empty, Snackbar.LENGTH_LONG).setAnchorView(b.bottomPanel).show()
+                return@launch
+            }
+            val stamp = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US).format(java.util.Date(list.first().t))
+            val dir = java.io.File(cacheDir, "exports").apply { mkdirs(); listFiles()?.forEach { it.delete() } }
+            val csv = java.io.File(dir, "SignalMap_timeline_$stamp.csv")
+            val txt = java.io.File(dir, "SignalMap_report_$stamp.txt")
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                csv.writeText(Timeline.toCsv(list))
+                val tests = ServiceStore.recent(this@MainActivity, 200)
+                txt.writeText(Timeline.summary(list, "Signal Map report ($stamp)") +
+                        if (tests.isNotEmpty()) "\nService tests (latest first):\n" + tests.joinToString("\n") { "  $it" } + "\n" else "")
+            }
+            val uris = arrayListOf(txt, csv).map {
+                androidx.core.content.FileProvider.getUriForFile(this@MainActivity, "$packageName.files", it)
+            }
+            val send = android.content.Intent(android.content.Intent.ACTION_SEND_MULTIPLE).apply {
+                type = "text/plain"
+                putParcelableArrayListExtra(android.content.Intent.EXTRA_STREAM, ArrayList(uris))
+                putExtra(android.content.Intent.EXTRA_SUBJECT, "Signal Map report $stamp")
+                addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(android.content.Intent.createChooser(send, getString(R.string.export_share)))
+        }
+    }
+
     // ---------------- network details ----------------
 
     private fun showDetails() {
@@ -550,7 +733,13 @@ class MainActivity : AppCompatActivity() {
                     append("\n")
                 }
                 append(getString(R.string.details_mode, modeLabel(snap.mode),
-                    getString(if (snap.inService) R.string.in_service else R.string.mode_none))).append("\n\n")
+                    getString(if (snap.inService) R.string.in_service else R.string.mode_none))).append("\n")
+                snap.ps?.let { append("  ").append(regLabel(it)).append("\n") }
+                snap.cs?.let { append("  ").append(regLabel(it)).append("\n") }
+                if (snap.cs == null && snap.ps == null && android.os.Build.VERSION.SDK_INT < 30)
+                    append("  ").append(getString(R.string.reg_needs_11)).append("\n")
+                snap.cell?.let { append("  ").append(getString(R.string.details_cell)).append(": ").append(it.desc).append("\n") }
+                append("\n")
 
                 append(getString(R.string.details_data)).append("\n")
                 append("  ").append(
@@ -573,6 +762,8 @@ class MainActivity : AppCompatActivity() {
                     append("  ${getString(R.string.details_egress)}: ${it.ip}\n")
                     append("    ${listOfNotNull(it.org, it.city, it.country).joinToString(" · ")}\n")
                 }
+                append("\n").append(ClockSync.last.value?.let { getString(R.string.clock_line, it.offsetMs, it.rttMs, it.server) }
+                    ?: getString(R.string.clock_unsynced)).append("\n")
                 append("\n").append(getString(R.string.details_events, count(EventType.NO_SERVICE),
                     count(EventType.FALLBACK), count(EventType.DATA_FAIL), count(EventType.PDU_CHANGE)))
             }
@@ -891,6 +1082,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun renderStatus(s: RecorderStatus) {
         b.recordButton.setText(if (s.running) R.string.stop else R.string.start)
+        b.markButton.visibility = if (s.running) View.VISIBLE else View.GONE
         b.recordButton.setIconResource(if (s.running) R.drawable.ic_stop else R.drawable.ic_record)
         if (!s.running && s.recorded == 0 && LocalStore.cells.value.isEmpty()) {
             b.statusText.setText(R.string.status_idle)

@@ -97,4 +97,53 @@
     <string name="svc_cfg_ftp_file">FTP download file</string>
     <string name="svc_cfg_ftp_up">FTP upload folder (empty = skip upload)</string>
     <string name="svc_cfg_sftp_file">SFTP download file</string>
+    <string name="log_button">Log</string>
+    <string name="mark_button">Mark</string>
+    <string name="timeline_title">Timeline</string>
+    <string name="timeline_empty">Nothing recorded yet. Start measuring and the timeline fills in.</string>
+    <string name="timeline_hide_cells">Hide cell changes</string>
+    <string name="timeline_not_running">Not measuring: the timeline only grows while measuring is on.</string>
+    <string name="mark_title">Add a marker</string>
+    <string name="mark_custom">Custom text…</string>
+    <string name="mark_added">Marked %1$s · %2$s</string>
+    <string name="export_session">Export this session</string>
+    <string name="export_day">Export last 24 hours</string>
+    <string name="export_share">Share report</string>
+    <string name="clock_sync">Align clock now</string>
+    <string name="clock_line">Clock: phone %1$+d ms vs network time (RTT %2$d ms, %3$s). Timeline times are corrected.</string>
+    <string name="clock_unsynced">Clock not aligned yet (it aligns when measuring starts).</string>
+    <string name="clock_failed">Clock alignment failed (no NTP reply).</string>
+    <string name="details_cell">Serving cell</string>
+    <string name="reg_ps">PS domain: %1$s (%2$s)</string>
+    <string name="reg_cs">CS domain: %1$s (%2$s)</string>
+    <string name="reg_registered">registered</string>
+    <string name="reg_roaming">registered, roaming</string>
+    <string name="reg_searching">searching</string>
+    <string name="reg_denied">not registered / denied</string>
+    <string name="reg_needs_11">CS/PS registration needs Android 11 or later.</string>
+    <string name="k_session">Session</string>
+    <string name="k_clock">Clock</string>
+    <string name="k_mode">Mode</string>
+    <string name="k_service">Service</string>
+    <string name="k_reg">Registration</string>
+    <string name="k_cell">Cell</string>
+    <string name="k_area">TAC/LAC</string>
+    <string name="k_ip">IP</string>
+    <string name="k_pdu">PDU</string>
+    <string name="k_call">Call</string>
+    <string name="k_probe">Data probe</string>
+    <string name="k_event">Event</string>
+    <string name="k_infer">Inferred</string>
+    <string name="k_mark">Marker</string>
+    <string name="k_other">Other</string>
+    <string-array name="mark_presets">
+        <item>Start of test step</item>
+        <item>End of test step</item>
+        <item>Changed network mode in settings</item>
+        <item>Entering lift / basement</item>
+        <item>Leaving lift / basement</item>
+        <item>Making a call</item>
+        <item>Call ended</item>
+        <item>Problem seen</item>
+    </string-array>
 </resources>
