@@ -109,7 +109,23 @@ class MainActivity : AppCompatActivity() {
         }
         updatePeriodButton()
         b.periodButton.setOnClickListener { showPeriodDialog() }
-        b.speedButton.setOnClickListener { confirmSpeedTest() }
+        b.speedButton.setOnClickListener { v ->
+            android.widget.PopupMenu(this, v).apply {
+                menu.add(0, 1, 0, R.string.speed_title)
+                menu.add(0, 2, 1, R.string.svc_title)
+                menu.add(0, 3, 2, R.string.svc_servers)
+                menu.add(0, 4, 3, R.string.svc_history)
+                setOnMenuItemClickListener {
+                    when (it.itemId) {
+                        1 -> confirmSpeedTest()
+                        2 -> confirmServiceTests()
+                        3 -> editServers()
+                        4 -> showHistory()
+                    }
+                    true
+                }
+            }.show()
+        }
 
         // Optional: start measuring as soon as the app opens.
         if (savedInstanceState == null && Settings.autoStart(this) && !RecorderService.status.value.running) {
@@ -560,6 +576,173 @@ class MainActivity : AppCompatActivity() {
                 append("\n").append(getString(R.string.details_events, count(EventType.NO_SERVICE),
                     count(EventType.FALLBACK), count(EventType.DATA_FAIL), count(EventType.PDU_CHANGE)))
             }
+        }
+    }
+
+    // ---------------- service tests (DNS / HTTP / HTTPS / FTP / SFTP) ----------------
+
+    private var serviceJob: Job? = null
+
+    private fun confirmServiceTests() {
+        if (serviceJob?.isActive == true) return
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.svc_title)
+            .setMessage(R.string.svc_confirm)
+            .setPositiveButton(R.string.speed_run) { _, _ -> runServiceTests() }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun svcName(t: String) = getString(when (t) {
+        "DNS" -> R.string.svc_dns; "HTTP" -> R.string.svc_http; "HTTPS" -> R.string.svc_https
+        "HTTP_DL" -> R.string.svc_http_dl; "FTP_DL" -> R.string.svc_ftp_dl; "FTP_UL" -> R.string.svc_ftp_ul
+        "SFTP" -> R.string.svc_sftp; else -> R.string.svc_all
+    })
+
+    private fun formatResult(r: ServiceResult): String = buildString {
+        append(if (r.ok) "✅ " else "❌ ").append(svcName(r.test))
+        if (!r.ok && r.error != null) append(" · ").append(r.error)
+        val parts = mutableListOf<String>()
+        when (r.test) {
+            "DNS" -> {
+                r.dnsMs?.let { parts += getString(R.string.svc_median, it) }
+                r.totalMs?.let { parts += getString(R.string.svc_slowest, it) }
+            }
+            else -> {
+                r.mbps?.let { parts += String.format(java.util.Locale.US, "%.1f Mbps", it) }
+                r.dnsMs?.let { parts += "DNS $it ms" }
+                r.connectMs?.let { parts += (if (r.test.startsWith("FTP") || r.test == "SFTP") getString(R.string.svc_login) else "TCP") + " $it ms" }
+                r.tlsMs?.let { parts += "TLS $it ms" }
+                r.ttfbMs?.let { parts += getString(R.string.svc_ttfb, it) }
+                if (r.mbps == null) r.totalMs?.let { parts += getString(R.string.svc_total, it) }
+                r.bytes?.let { b -> parts += if (b >= 1_048_576) String.format(java.util.Locale.US, "%.1f MB", b / 1_048_576.0) else "${b / 1024} KB" }
+                r.protocol?.let { parts += it }
+            }
+        }
+        if (parts.isNotEmpty()) append("\n   ").append(parts.joinToString(" · "))
+        r.detail?.let { d -> append("\n   ").append(d.replace("\n", "\n   ")) }
+    }
+
+    private fun runServiceTests() {
+        val dp = resources.displayMetrics.density
+        val text = TextView(this).apply {
+            textSize = 13f
+            setTextIsSelectable(true)
+            setPadding((24 * dp).toInt(), (12 * dp).toInt(), (24 * dp).toInt(), 0)
+            setText(R.string.speed_connecting)
+        }
+        val scroll = android.widget.ScrollView(this).apply { addView(text) }
+        val tests = ServiceTests(this)
+        val dialog = MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.svc_title)
+            .setView(scroll)
+            .setCancelable(false)
+            .setNegativeButton(android.R.string.cancel) { _, _ -> tests.cancel(); serviceJob?.cancel() }
+            .show()
+
+        serviceJob = lifecycleScope.launch {
+            val locJob = async { if (hasLocation()) currentLocation() else null }
+            val samples = SignalReader(this@MainActivity).readAll()
+            val plmn = dataPlmn()
+            val sample = samples.filter { "${it.mcc}-${it.mnc}" == plmn || plmn == null }
+                .let { l -> l.firstOrNull { it.rat == "NR" } ?: l.firstOrNull() }
+            val mode = RecorderService.status.value.mode
+                ?: sample?.let { if (it.rat == "NR") "5G" else "4G" }
+            val header = sample?.let {
+                getString(R.string.speed_network, it.operatorName ?: "${it.mcc}-${it.mnc}",
+                    mode ?: "", it.rsrp.toString())
+            } ?: ""
+            val lines = mutableListOf<String>()
+            fun render(extra: String? = null) {
+                text.text = buildString {
+                    if (header.isNotEmpty()) append(header).append("\n\n")
+                    append(lines.joinToString("\n\n"))
+                    extra?.let { append("\n\n").append(it) }
+                }
+            }
+            render(getString(R.string.svc_running))
+            val cfg = ServiceConfig.load(this@MainActivity)
+            val results = mutableListOf<ServiceResult>()
+            tests.runAll(cfg) { r ->
+                results += r
+                runOnUiThread { lines += formatResult(r); render(getString(R.string.svc_running)) }
+            }
+            val loc = locJob.await()
+            for (r in results) {
+                ServiceStore.add(
+                    this@MainActivity, r,
+                    loc?.let { Grid.key(it.latitude) }, loc?.let { Grid.key(it.longitude) },
+                    sample?.let { "${it.mcc}-${it.mnc}" }, sample?.operatorName, mode, sample?.rsrp
+                )
+            }
+            render(getString(R.string.svc_saved, results.count { it.ok }, results.size))
+            dialog.getButton(android.content.DialogInterface.BUTTON_NEGATIVE)?.setText(android.R.string.ok)
+        }
+    }
+
+    private fun editServers() {
+        val c = ServiceConfig.load(this)
+        val dp = resources.displayMetrics.density
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding((20 * dp).toInt(), (8 * dp).toInt(), (20 * dp).toInt(), 0)
+        }
+        fun field(label: String, value: String, password: Boolean = false): android.widget.EditText {
+            box.addView(TextView(this).apply { text = label; textSize = 12f; setPadding(0, (8 * dp).toInt(), 0, 0) })
+            val e = android.widget.EditText(this).apply {
+                setText(value); textSize = 14f; isSingleLine = true
+                if (password) inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+            }
+            box.addView(e)
+            return e
+        }
+        val dns = field(getString(R.string.svc_cfg_dns), c.dnsDomains)
+        val http = field("HTTP URL", c.httpUrl)
+        val https = field("HTTPS URL", c.httpsUrl)
+        val dl = field(getString(R.string.svc_cfg_dl), c.downloadUrl)
+        val ftpHost = field("FTP host", c.ftpHost)
+        val ftpUser = field("FTP user", c.ftpUser)
+        val ftpPass = field("FTP password", c.ftpPass, true)
+        val ftpFile = field(getString(R.string.svc_cfg_ftp_file), c.ftpFile)
+        val ftpUp = field(getString(R.string.svc_cfg_ftp_up), c.ftpUploadDir)
+        val sftpHost = field("SFTP host", c.sftpHost)
+        val sftpPort = field("SFTP port", c.sftpPort.toString())
+        val sftpUser = field("SFTP user", c.sftpUser)
+        val sftpPass = field("SFTP password", c.sftpPass, true)
+        val sftpFile = field(getString(R.string.svc_cfg_sftp_file), c.sftpFile)
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.svc_servers)
+            .setView(android.widget.ScrollView(this).apply { addView(box) })
+            .setPositiveButton(android.R.string.ok) { _, _ ->
+                ServiceConfig.save(this, ServiceConfig(
+                    http.text.toString().trim(), https.text.toString().trim(), dl.text.toString().trim(),
+                    ftpHost.text.toString().trim(), ftpUser.text.toString(), ftpPass.text.toString(),
+                    ftpFile.text.toString().trim(), ftpUp.text.toString().trim(),
+                    sftpHost.text.toString().trim(), sftpPort.text.toString().toIntOrNull() ?: 22,
+                    sftpUser.text.toString(), sftpPass.text.toString(), sftpFile.text.toString().trim(),
+                    dns.text.toString().trim()
+                ))
+            }
+            .setNeutralButton(R.string.svc_reset) { _, _ -> ServiceConfig.save(this, ServiceConfig()) }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun showHistory() {
+        lifecycleScope.launch {
+            val lines = ServiceStore.recent(this@MainActivity, 60)
+            val dp = resources.displayMetrics.density
+            val text = TextView(this@MainActivity).apply {
+                textSize = 12f
+                setTextIsSelectable(true)
+                setPadding((20 * dp).toInt(), (12 * dp).toInt(), (20 * dp).toInt(), 0)
+                text = if (lines.isEmpty()) getString(R.string.svc_no_history) else lines.joinToString("\n")
+            }
+            MaterialAlertDialogBuilder(this@MainActivity)
+                .setTitle(R.string.svc_history)
+                .setView(android.widget.ScrollView(this@MainActivity).apply { addView(text) })
+                .setPositiveButton(android.R.string.ok, null)
+                .show()
         }
     }
 

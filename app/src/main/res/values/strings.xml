@@ -32,7 +32,7 @@
     <string name="waiting_gps">Waiting for a GPS fix…</string>
     <string name="metric_speed">Speed</string>
     <string name="legend_speed">Download (Mbps)</string>
-    <string name="speed_button">Speed test</string>
+    <string name="speed_button">Tests</string>
     <string name="speed_confirm_title">Run a speed test?</string>
     <string name="speed_confirm">The test always uses mobile data (not Wi-Fi) and can use about 50–350 MB of data on fast 5G. It takes about 20 seconds.</string>
     <string name="speed_run">Start</string>
@@ -71,4 +71,30 @@
     <string name="details_iface">Interface</string>
     <string name="details_egress">Public egress IP</string>
     <string name="details_events">Saved events on this phone: no service %1$d · 5G fallback %2$d · data failure %3$d · PDU change %4$d</string>
+    <string name="svc_title">Service tests</string>
+    <string name="svc_servers">Test servers</string>
+    <string name="svc_history">Test history</string>
+    <string name="svc_no_history">No service tests yet.</string>
+    <string name="svc_confirm">Runs DNS, HTTP, HTTPS, single-stream HTTP download, FTP download and upload, and SFTP, all over mobile data. Takes about 1 minute and can use up to about 200 MB on fast 5G. FTP/SFTP use public test servers by default; you can set your own under Test servers.</string>
+    <string name="svc_running">Running…</string>
+    <string name="svc_saved">Done: %1$d of %2$d passed. Saved on this phone (Test history).</string>
+    <string name="svc_dns">DNS</string>
+    <string name="svc_http">HTTP web page</string>
+    <string name="svc_https">HTTPS web page</string>
+    <string name="svc_http_dl">HTTP(S) download, 1 stream</string>
+    <string name="svc_ftp_dl">FTP download</string>
+    <string name="svc_ftp_ul">FTP upload</string>
+    <string name="svc_sftp">SFTP</string>
+    <string name="svc_all">Service tests</string>
+    <string name="svc_median">median %1$d ms</string>
+    <string name="svc_slowest">slowest %1$d ms</string>
+    <string name="svc_login">login</string>
+    <string name="svc_ttfb">first byte %1$d ms</string>
+    <string name="svc_total">total %1$d ms</string>
+    <string name="svc_reset">Defaults</string>
+    <string name="svc_cfg_dns">DNS test domains (comma separated)</string>
+    <string name="svc_cfg_dl">Download file URL (single stream)</string>
+    <string name="svc_cfg_ftp_file">FTP download file</string>
+    <string name="svc_cfg_ftp_up">FTP upload folder (empty = skip upload)</string>
+    <string name="svc_cfg_sftp_file">SFTP download file</string>
 </resources>
