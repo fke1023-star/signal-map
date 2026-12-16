@@ -5,11 +5,20 @@
     android:layout_height="match_parent"
     android:fitsSystemWindows="true">
 
-    <androidx.fragment.app.FragmentContainerView
+    <org.osmdroid.views.MapView
         android:id="@+id/map"
-        android:name="com.google.android.gms.maps.SupportMapFragment"
         android:layout_width="match_parent"
         android:layout_height="match_parent" />
+
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|end"
+        android:background="#B3FFFFFF"
+        android:paddingHorizontal="4dp"
+        android:text="© OpenStreetMap contributors"
+        android:textColor="#333333"
+        android:textSize="9sp" />
 
     <!-- Top: filters -->
     <com.google.android.material.card.MaterialCardView
@@ -31,7 +40,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginBottom="6dp"
                 android:text="@string/config_missing"
-                android:textColor="#B3261E"
+                android:textColor="#C77700"
                 android:textSize="12sp"
                 android:visibility="gone" />
 

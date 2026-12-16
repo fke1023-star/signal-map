@@ -16,7 +16,8 @@
     <string name="no_data_here">这里还没有该运营商的数据。\n点“开始测量”来贡献第一批吧。</string>
     <string name="need_location">需要位置权限，才能把测量结果放到地图上。</string>
     <string name="err_upload">上传失败，稍后自动重试。</string>
-    <string name="config_missing">服务器未配置：请在 local.properties 中设置 SUPABASE_URL 和 SUPABASE_ANON_KEY 后重新编译。</string>
+    <string name="config_missing">离线模式：还没有配置服务器，只显示本机自己的测量数据。</string>
+    <string name="status_local">已记录 %1$d（仅保存在本机）</string>
     <string name="cell_info">%1$s %2$s · RSRP %3$d dBm · RSRQ %4$s dB · SINR %5$s dB · %6$d 个样本</string>
     <string name="notif_channel">测量中</string>
     <string name="notif_title">正在测量信号</string>

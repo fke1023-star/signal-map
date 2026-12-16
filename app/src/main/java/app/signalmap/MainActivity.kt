@@ -19,24 +19,30 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import app.signalmap.databinding.ActivityMainBinding
 import com.google.android.gms.location.LocationServices
-import com.google.android.gms.maps.CameraUpdateFactory
-import com.google.android.gms.maps.GoogleMap
-import com.google.android.gms.maps.SupportMapFragment
-import com.google.android.gms.maps.model.LatLng
-import com.google.android.gms.maps.model.Polygon
-import com.google.android.gms.maps.model.PolygonOptions
 import com.google.android.material.snackbar.Snackbar
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import org.osmdroid.config.Configuration
+import org.osmdroid.events.MapListener
+import org.osmdroid.events.ScrollEvent
+import org.osmdroid.events.ZoomEvent
+import org.osmdroid.tileprovider.tilesource.TileSourceFactory
+import org.osmdroid.util.GeoPoint
+import org.osmdroid.views.CustomZoomButtonsController
+import org.osmdroid.views.MapView
+import org.osmdroid.views.overlay.Polygon
+import org.osmdroid.views.overlay.mylocation.GpsMyLocationProvider
+import org.osmdroid.views.overlay.mylocation.MyLocationNewOverlay
 
 class MainActivity : AppCompatActivity() {
 
     private lateinit var b: ActivityMainBinding
-    private var map: GoogleMap? = null
+    private val map: MapView get() = b.map
+    private var myLocation: MyLocationNewOverlay? = null
 
-    /** All cells loaded so far, keyed by "lat|lon|plmn|rat". */
-    private val cells = HashMap<String, GridStat>()
+    /** Cells from the shared server, keyed by "lat|lon|plmn|rat". */
+    private val serverCells = HashMap<String, GridStat>()
     private val polygons = mutableListOf<Polygon>()
 
     private var operators: List<Pair<String, String>> = emptyList()   // plmn -> label
@@ -44,6 +50,9 @@ class MainActivity : AppCompatActivity() {
     private var ratFilter: String? = null          // null = best of 4G/5G
     private var metric = Metric.COVERAGE
     private var loadJob: Job? = null
+    private var pendingStart = false
+    private var lastUploaded = 0
+    private var centredOnUser = false
 
     private val permLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -56,18 +65,19 @@ class MainActivity : AppCompatActivity() {
         }
         pendingStart = false
     }
-    private var pendingStart = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // osmdroid needs a user agent (OpenStreetMap tile usage policy) and a cache location.
+        Configuration.getInstance().load(this, getSharedPreferences("osmdroid", MODE_PRIVATE))
+        Configuration.getInstance().userAgentValue = "$packageName/${BuildConfig.VERSION_NAME}"
+
         b = ActivityMainBinding.inflate(layoutInflater)
         setContentView(b.root)
 
         if (!SupabaseApi.isConfigured) b.configWarning.visibility = View.VISIBLE
 
-        val frag = supportFragmentManager.findFragmentById(R.id.map) as SupportMapFragment
-        frag.getMapAsync { onMapReady(it) }
-
+        setupMap()
         setupControls()
         buildLegend()
 
@@ -78,95 +88,144 @@ class MainActivity : AppCompatActivity() {
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
-                RecorderService.status.collect { renderStatus(it) }
+                launch { RecorderService.status.collect { renderStatus(it) } }
+                launch {
+                    RecorderService.localCells.collect {
+                        refreshOperators()
+                        redraw()
+                    }
+                }
             }
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        map.onResume()
+        myLocation?.enableMyLocation()
+    }
+
+    override fun onPause() {
+        myLocation?.disableMyLocation()
+        map.onPause()
+        super.onPause()
+    }
+
     // ---------------- map ----------------
 
-    private fun onMapReady(m: GoogleMap) {
-        map = m
-        m.uiSettings.isZoomControlsEnabled = false
-        m.uiSettings.isMapToolbarEnabled = false
-        m.setOnCameraIdleListener { scheduleLoad() }
-        m.setOnPolygonClickListener { p -> (p.tag as? GridStat)?.let { showCellInfo(it) } }
+    private fun setupMap() {
+        map.setTileSource(TileSourceFactory.MAPNIK)
+        map.setMultiTouchControls(true)
+        map.zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
+        map.isTilesScaledToDpi = true
+        map.minZoomLevel = 4.0
+        map.maxZoomLevel = 19.0
         // Start over Belgrade until we know where the user is.
-        m.moveCamera(CameraUpdateFactory.newLatLngZoom(LatLng(44.8125, 20.4612), 14f))
+        map.controller.setZoom(14.0)
+        map.controller.setCenter(GeoPoint(44.8125, 20.4612))
+
+        map.addMapListener(object : MapListener {
+            override fun onScroll(event: ScrollEvent?): Boolean { scheduleLoad(); return false }
+            override fun onZoom(event: ZoomEvent?): Boolean { scheduleLoad(); return false }
+        })
 
         if (hasLocation()) enableMyLocation()
         else permLauncher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION))
+        scheduleLoad()
     }
 
     @SuppressLint("MissingPermission")
     private fun enableMyLocation() {
-        val m = map ?: return
-        if (!hasLocation()) return
-        m.isMyLocationEnabled = true
+        if (!hasLocation() || myLocation != null) return
+        val overlay = MyLocationNewOverlay(GpsMyLocationProvider(this), map)
+        overlay.enableMyLocation()
+        map.overlays.add(overlay)
+        myLocation = overlay
+
         LocationServices.getFusedLocationProviderClient(this).lastLocation.addOnSuccessListener { loc ->
-            if (loc != null) m.animateCamera(CameraUpdateFactory.newLatLngZoom(LatLng(loc.latitude, loc.longitude), 15f))
+            if (loc != null && !centredOnUser) {
+                centredOnUser = true
+                map.controller.animateTo(GeoPoint(loc.latitude, loc.longitude), 16.0, 800L)
+            }
         }
     }
 
     private fun scheduleLoad() {
         loadJob?.cancel()
         loadJob = lifecycleScope.launch {
-            delay(300)
-            val m = map ?: return@launch
-            if (m.cameraPosition.zoom < 12.5f) {
+            delay(400)
+            if (map.zoomLevelDouble < 13.0) {
                 b.zoomHint.visibility = View.VISIBLE
                 clearPolygons()
+                b.emptyHint.visibility = View.GONE
+                map.invalidate()
                 return@launch
             }
             b.zoomHint.visibility = View.GONE
-            val bounds = m.projection.visibleRegion.latLngBounds
-            val rows = SupabaseApi.loadGrid(
-                bounds.southwest.latitude, bounds.southwest.longitude,
-                bounds.northeast.latitude, bounds.northeast.longitude
-            )
-            rows.forEach { cells["${it.lat}|${it.lon}|${it.plmn}|${it.rat}"] = it }
+            redraw()   // local data right away
+            val bb = map.boundingBox
+            val rows = SupabaseApi.loadGrid(bb.latSouth, bb.lonWest, bb.latNorth, bb.lonEast)
+            rows.forEach { serverCells["${it.lat}|${it.lon}|${it.plmn}|${it.rat}"] = it }
             refreshOperators()
             redraw()
         }
     }
 
     private fun clearPolygons() {
-        polygons.forEach { it.remove() }
+        map.overlays.removeAll(polygons.toSet())
         polygons.clear()
     }
 
-    private fun redraw() {
-        val m = map ?: return
-        clearPolygons()
-        val plmn = selectedPlmn ?: return
-        val bounds = m.projection.visibleRegion.latLngBounds
+    /** Server data, with this phone's own cells filling the gaps (or everything, when offline). */
+    private fun allCells(): Collection<GridStat> {
+        val merged = HashMap<String, GridStat>(RecorderService.localCells.value)
+        merged.putAll(serverCells)
+        return merged.values
+    }
 
-        val shown = cells.values
+    private fun redraw() {
+        clearPolygons()
+        val plmn = selectedPlmn
+        if (plmn == null || map.zoomLevelDouble < 13.0) { map.invalidate(); updateEmptyHint(0); return }
+        val bb = map.boundingBox
+
+        val shown = allCells()
             .filter { it.plmn == plmn && (ratFilter == null || it.rat == ratFilter) }
-            .filter { bounds.contains(LatLng(it.lat + Grid.STEP / 2, it.lon + Grid.STEP / 2)) }
+            .filter {
+                it.lat + Grid.STEP >= bb.latSouth && it.lat <= bb.latNorth &&
+                        it.lon + Grid.STEP >= bb.lonWest && it.lon <= bb.lonEast
+            }
             // "4G + 5G": keep the stronger one per cell
             .groupBy { it.lat to it.lon }
             .map { (_, list) -> list.maxBy { it.avgRsrp } }
 
+        // Insert below the my-location dot.
+        val insertAt = 0
         for (s in shown) {
             val color = SignalColors.colorFor(s, metric) ?: continue
             val d = Grid.STEP
-            val p = m.addPolygon(
-                PolygonOptions()
-                    .add(
-                        LatLng(s.lat, s.lon), LatLng(s.lat + d, s.lon),
-                        LatLng(s.lat + d, s.lon + d), LatLng(s.lat, s.lon + d)
-                    )
-                    .fillColor(SignalColors.withAlpha(color, 150))
-                    .strokeColor(SignalColors.withAlpha(Color.WHITE, 90))
-                    .strokeWidth(1f)
-                    .clickable(true)
-            )
-            p.tag = s
+            val p = Polygon(map).apply {
+                points = listOf(
+                    GeoPoint(s.lat, s.lon), GeoPoint(s.lat + d, s.lon),
+                    GeoPoint(s.lat + d, s.lon + d), GeoPoint(s.lat, s.lon + d),
+                    GeoPoint(s.lat, s.lon)
+                )
+                fillPaint.color = SignalColors.withAlpha(color, 150)
+                outlinePaint.color = SignalColors.withAlpha(Color.WHITE, 110)
+                outlinePaint.strokeWidth = 1.5f
+                infoWindow = null
+                setOnClickListener { _, _, _ -> showCellInfo(s); true }
+            }
+            map.overlays.add(insertAt, p)
             polygons += p
         }
+        map.invalidate()
+        updateEmptyHint(shown.size)
+    }
+
+    private fun updateEmptyHint(count: Int) {
         b.emptyHint.visibility =
-            if (shown.isEmpty() && b.zoomHint.visibility != View.VISIBLE) View.VISIBLE else View.GONE
+            if (count == 0 && b.zoomHint.visibility != View.VISIBLE) View.VISIBLE else View.GONE
     }
 
     private fun showCellInfo(s: GridStat) {
@@ -204,13 +263,13 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /** Operator list = everything seen in loaded data + the operators of this phone's SIMs. */
+    /** Operator list = this phone's SIMs + everything seen in the data. */
     private fun refreshOperators() {
         val names = LinkedHashMap<String, String>()
         RecorderService.status.value.latest.forEach {
             names["${it.mcc}-${it.mnc}"] = it.operatorName ?: "${it.mcc}-${it.mnc}"
         }
-        cells.values.sortedByDescending { it.samples }.forEach {
+        allCells().sortedByDescending { it.samples }.forEach {
             names.putIfAbsent(it.plmn, it.operatorName ?: it.plmn)
         }
         val list = names.entries.map { it.key to "${it.value}  (${it.key})" }.sortedBy { it.second.lowercase() }
@@ -289,12 +348,15 @@ class MainActivity : AppCompatActivity() {
         b.statusText.text = buildString {
             append(now)
             append("\n")
-            append(getString(R.string.status_counts, s.recorded, s.uploaded, s.pending))
-            s.lastError?.let { append("\n").append(it) }
+            if (SupabaseApi.isConfigured) {
+                append(getString(R.string.status_counts, s.recorded, s.uploaded, s.pending))
+                s.lastError?.let { append("\n").append(it) }
+            } else {
+                append(getString(R.string.status_local, s.recorded))
+            }
         }
         if (s.latest.isNotEmpty()) refreshOperators()
         // New uploads: reload what's on screen so the user sees their contribution.
         if (s.uploaded > lastUploaded) { lastUploaded = s.uploaded; scheduleLoad() }
     }
-    private var lastUploaded = 0
 }

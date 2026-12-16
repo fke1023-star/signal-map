@@ -16,7 +16,8 @@
     <string name="no_data_here">No measurements for this operator here yet.\nBe the first: tap “Start measuring”.</string>
     <string name="need_location">Location permission is needed to place measurements on the map.</string>
     <string name="err_upload">Upload failed — will retry.</string>
-    <string name="config_missing">Server not configured: set SUPABASE_URL and SUPABASE_ANON_KEY in local.properties and rebuild.</string>
+    <string name="config_missing">Offline mode: no server set up yet, so only this phone’s own measurements are shown.</string>
+    <string name="status_local">Recorded %1$d (on this phone only)</string>
     <string name="cell_info">%1$s %2$s · RSRP %3$d dBm · RSRQ %4$s dB · SINR %5$s dB · %6$d samples</string>
     <string name="notif_channel">Measuring</string>
     <string name="notif_title">Measuring signal</string>
