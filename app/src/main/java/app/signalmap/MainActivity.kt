@@ -3,6 +3,8 @@ package app.signalmap
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.pm.PackageManager
+import android.telephony.SubscriptionManager
+import android.telephony.TelephonyManager
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
@@ -22,11 +24,17 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import app.signalmap.databinding.ActivityMainBinding
 import com.google.android.gms.location.LocationServices
+import com.google.android.gms.location.Priority
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.snackbar.Snackbar
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.async
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.resume
+import android.location.Location
 import org.osmdroid.config.Configuration
 import org.osmdroid.events.MapListener
 import org.osmdroid.events.ScrollEvent
@@ -47,6 +55,7 @@ class MainActivity : AppCompatActivity() {
 
     /** Cells from the shared server, keyed by "lat|lon|plmn|rat". */
     private val serverCells = HashMap<String, GridStat>()
+    private val serverSpeed = HashMap<String, SpeedCell>()
     private val polygons = mutableListOf<Polygon>()
 
     private var operators: List<Pair<String, String>> = emptyList()   // plmn -> label
@@ -77,6 +86,7 @@ class MainActivity : AppCompatActivity() {
         Configuration.getInstance().userAgentValue = "$packageName/${BuildConfig.VERSION_NAME}"
 
         LocalStore.init(this)
+        SpeedStore.init(this)
         b = ActivityMainBinding.inflate(layoutInflater)
         setContentView(b.root)
 
@@ -92,6 +102,7 @@ class MainActivity : AppCompatActivity() {
         }
         updatePeriodButton()
         b.periodButton.setOnClickListener { showPeriodDialog() }
+        b.speedButton.setOnClickListener { confirmSpeedTest() }
 
         // Optional: start measuring as soon as the app opens.
         if (savedInstanceState == null && Settings.autoStart(this) && !RecorderService.status.value.running) {
@@ -101,6 +112,12 @@ class MainActivity : AppCompatActivity() {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch { RecorderService.status.collect { renderStatus(it) } }
+                launch {
+                    SpeedStore.cells.collect {
+                        refreshOperators()
+                        redraw()
+                    }
+                }
                 launch {
                     LocalStore.cells.collect {
                         refreshOperators()
@@ -178,6 +195,8 @@ class MainActivity : AppCompatActivity() {
             val bb = map.boundingBox
             val rows = SupabaseApi.loadGrid(bb.latSouth, bb.lonWest, bb.latNorth, bb.lonEast)
             rows.forEach { serverCells["${it.lat}|${it.lon}|${it.plmn}|${it.rat}"] = it }
+            SupabaseApi.loadSpeedGrid(bb.latSouth, bb.lonWest, bb.latNorth, bb.lonEast)
+                .forEach { serverSpeed["${it.lat}|${it.lon}|${it.plmn}|${it.rat}"] = it }
             refreshOperators()
             redraw()
         }
@@ -195,11 +214,49 @@ class MainActivity : AppCompatActivity() {
         return merged.values
     }
 
+    private fun allSpeedCells(): Collection<SpeedCell> {
+        val merged = HashMap<String, SpeedCell>(SpeedStore.cells.value)
+        merged.putAll(serverSpeed)
+        return merged.values
+    }
+
+    private fun addSquare(lat: Double, lon: Double, color: Int, onClick: () -> Unit) {
+        val d = Grid.STEP
+        val p = Polygon(map).apply {
+            points = listOf(
+                GeoPoint(lat, lon), GeoPoint(lat + d, lon),
+                GeoPoint(lat + d, lon + d), GeoPoint(lat, lon + d), GeoPoint(lat, lon)
+            )
+            fillPaint.color = SignalColors.withAlpha(color, 150)
+            outlinePaint.color = SignalColors.withAlpha(Color.WHITE, 110)
+            outlinePaint.strokeWidth = 1.5f
+            infoWindow = null
+            setOnClickListener { _, _, _ -> onClick(); true }
+        }
+        map.overlays.add(0, p)   // below the my-location dot
+        polygons += p
+    }
+
     private fun redraw() {
         clearPolygons()
         val plmn = selectedPlmn
         if (plmn == null || map.zoomLevelDouble < 13.0) { map.invalidate(); updateEmptyHint(0); return }
         val bb = map.boundingBox
+
+        if (metric == Metric.SPEED) {
+            val shown = allSpeedCells()
+                .filter { it.plmn == plmn && (ratFilter == null || it.rat == ratFilter) }
+                .filter {
+                    it.lat + Grid.STEP >= bb.latSouth && it.lat <= bb.latNorth &&
+                            it.lon + Grid.STEP >= bb.lonWest && it.lon <= bb.lonEast
+                }
+                .groupBy { it.lat to it.lon }
+                .map { (_, list) -> list.maxBy { it.avgDown } }
+            shown.forEach { s -> addSquare(s.lat, s.lon, SignalColors.speedColor(s.avgDown)) { showSpeedInfo(s) } }
+            map.invalidate()
+            updateEmptyHint(shown.size)
+            return
+        }
 
         val shown = allCells()
             .filter { it.plmn == plmn && (ratFilter == null || it.rat == ratFilter) }
@@ -211,25 +268,9 @@ class MainActivity : AppCompatActivity() {
             .groupBy { it.lat to it.lon }
             .map { (_, list) -> list.maxBy { it.avgRsrp } }
 
-        // Insert below the my-location dot.
-        val insertAt = 0
         for (s in shown) {
             val color = SignalColors.colorFor(s, metric) ?: continue
-            val d = Grid.STEP
-            val p = Polygon(map).apply {
-                points = listOf(
-                    GeoPoint(s.lat, s.lon), GeoPoint(s.lat + d, s.lon),
-                    GeoPoint(s.lat + d, s.lon + d), GeoPoint(s.lat, s.lon + d),
-                    GeoPoint(s.lat, s.lon)
-                )
-                fillPaint.color = SignalColors.withAlpha(color, 150)
-                outlinePaint.color = SignalColors.withAlpha(Color.WHITE, 110)
-                outlinePaint.strokeWidth = 1.5f
-                infoWindow = null
-                setOnClickListener { _, _, _ -> showCellInfo(s); true }
-            }
-            map.overlays.add(insertAt, p)
-            polygons += p
+            addSquare(s.lat, s.lon, color) { showCellInfo(s) }
         }
         map.invalidate()
         updateEmptyHint(shown.size)
@@ -250,6 +291,12 @@ class MainActivity : AppCompatActivity() {
         Snackbar.make(b.root, msg, Snackbar.LENGTH_LONG).setAnchorView(b.bottomPanel).show()
     }
 
+    private fun showSpeedInfo(s: SpeedCell) {
+        val tech = if (s.rat == "NR") "5G" else "4G"
+        val msg = getString(R.string.speed_cell_info, s.operatorName ?: s.plmn, tech, s.avgDown, s.avgUp, s.avgPing, s.samples)
+        Snackbar.make(b.root, msg, Snackbar.LENGTH_LONG).setAnchorView(b.bottomPanel).show()
+    }
+
     // ---------------- controls ----------------
 
     private fun setupControls() {
@@ -262,7 +309,11 @@ class MainActivity : AppCompatActivity() {
         b.metricGroup.check(R.id.metricCoverage)
         b.metricGroup.addOnButtonCheckedListener { _, id, checked ->
             if (!checked) return@addOnButtonCheckedListener
-            metric = if (id == R.id.metricQuality) Metric.QUALITY else Metric.COVERAGE
+            metric = when (id) {
+                R.id.metricQuality -> Metric.QUALITY
+                R.id.metricSpeed -> Metric.SPEED
+                else -> Metric.COVERAGE
+            }
             buildLegend()
             redraw()
         }
@@ -284,6 +335,7 @@ class MainActivity : AppCompatActivity() {
         allCells().sortedByDescending { it.samples }.forEach {
             names.putIfAbsent(it.plmn, it.operatorName ?: it.plmn)
         }
+        allSpeedCells().forEach { names.putIfAbsent(it.plmn, it.operatorName ?: it.plmn) }
         val list = names.entries.map { it.key to "${it.value}  (${it.key})" }.sortedBy { it.second.lowercase() }
         if (list == operators) return
         operators = list
@@ -296,8 +348,16 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun buildLegend() {
-        val labels = if (metric == Metric.COVERAGE) SignalColors.rsrpLabels else SignalColors.sinrLabels
-        b.legendTitle.setText(if (metric == Metric.COVERAGE) R.string.legend_rsrp else R.string.legend_sinr)
+        val labels = when (metric) {
+            Metric.COVERAGE -> SignalColors.rsrpLabels
+            Metric.QUALITY -> SignalColors.sinrLabels
+            Metric.SPEED -> SignalColors.speedLabels
+        }
+        b.legendTitle.setText(when (metric) {
+            Metric.COVERAGE -> R.string.legend_rsrp
+            Metric.QUALITY -> R.string.legend_sinr
+            Metric.SPEED -> R.string.legend_speed
+        })
         b.legend.removeAllViews()
         val dp = resources.displayMetrics.density
         labels.forEachIndexed { i, text ->
@@ -362,6 +422,124 @@ class MainActivity : AppCompatActivity() {
             }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
+    }
+
+    // ---------------- speed test ----------------
+
+    private var speedJob: Job? = null
+
+    private fun confirmSpeedTest() {
+        if (speedJob?.isActive == true) return
+        if (!hasLocation()) {
+            permLauncher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.READ_PHONE_STATE))
+            return
+        }
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.speed_confirm_title)
+            .setMessage(R.string.speed_confirm)
+            .setPositiveButton(R.string.speed_run) { _, _ -> runSpeedTest() }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    @SuppressLint("MissingPermission")
+    private suspend fun currentLocation(): Location? = withTimeoutOrNull(15_000L) {
+        suspendCancellableCoroutine { cont ->
+            LocationServices.getFusedLocationProviderClient(this@MainActivity)
+                .getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, null)
+                .addOnSuccessListener { if (cont.isActive) cont.resume(it) }
+                .addOnFailureListener { if (cont.isActive) cont.resume(null) }
+        }
+    }
+
+    /** Operator (PLMN) that carries mobile data right now. */
+    private fun dataPlmn(): String? = try {
+        val tm = getSystemService(TelephonyManager::class.java)
+        val id = SubscriptionManager.getDefaultDataSubscriptionId()
+        val t = if (id != SubscriptionManager.INVALID_SUBSCRIPTION_ID) tm.createForSubscriptionId(id) else tm
+        t.networkOperator?.takeIf { it.length >= 5 }?.let { it.take(3) + "-" + it.drop(3) }
+    } catch (e: Exception) {
+        null
+    }
+
+    private fun runSpeedTest() {
+        val dp = resources.displayMetrics.density
+        val text = TextView(this).apply {
+            textSize = 15f
+            setPadding((24 * dp).toInt(), (12 * dp).toInt(), (24 * dp).toInt(), 0)
+            setText(R.string.speed_connecting)
+        }
+        val test = SpeedTest(this)
+        val dialog = MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.speed_title)
+            .setView(text)
+            .setCancelable(false)
+            .setNegativeButton(android.R.string.cancel) { _, _ -> speedJob?.cancel(); test.cancelAll() }
+            .show()
+
+        speedJob = lifecycleScope.launch {
+            // Where and on what network, taken at the start of the test.
+            val locJob = async { if (hasLocation()) currentLocation() else null }
+            val samples = SignalReader(this@MainActivity).readAll()
+            val plmn = dataPlmn()
+            val sample = samples.filter { "${it.mcc}-${it.mnc}" == plmn || plmn == null }
+                .let { l -> l.firstOrNull { it.rat == "NR" } ?: l.firstOrNull() }
+
+            var ping = -1; var down = -1.0; var up = -1.0
+            fun render(extra: String? = null) {
+                text.text = buildString {
+                    sample?.let {
+                        append(getString(R.string.speed_network, it.operatorName ?: "${it.mcc}-${it.mnc}",
+                            if (it.rat == "NR") "5G" else "4G", it.rsrp.toString()))
+                        append("\n\n")
+                    }
+                    if (ping >= 0) append(getString(R.string.speed_ping, ping)).append("\n")
+                    if (down >= 0) append(getString(R.string.speed_down, down)).append("\n")
+                    if (up >= 0) append(getString(R.string.speed_up, up)).append("\n")
+                    extra?.let { append("\n").append(it) }
+                }
+            }
+
+            try {
+                val r = test.run { phase, v ->
+                    runOnUiThread {
+                        when (phase) {
+                            SpeedTest.Phase.CONNECTING -> {}
+                            SpeedTest.Phase.PING -> ping = v.toInt()
+                            SpeedTest.Phase.DOWNLOAD -> down = v
+                            SpeedTest.Phase.UPLOAD -> up = v
+                        }
+                        render()
+                    }
+                }
+                ping = r.pingMs; down = r.downMbps; up = r.upMbps
+                val loc = locJob.await()
+                val note = if (loc != null && sample != null) {
+                    SpeedStore.add(
+                        SpeedRecord(
+                            Grid.key(loc.latitude), Grid.key(loc.longitude), sample.mcc, sample.mnc,
+                            sample.operatorName, sample.rat, sample.rsrp, r.downMbps, r.upMbps, r.pingMs
+                        )
+                    )
+                    uploadPendingSpeed()
+                    getString(R.string.speed_saved)
+                } else getString(R.string.speed_no_location)
+                render(getString(R.string.speed_data, r.dataUsedMb) + "\n" + note)
+            } catch (e: SpeedTest.NoMobileDataException) {
+                render(getString(R.string.speed_no_mobile))
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                render(getString(R.string.speed_failed, e.message ?: e.javaClass.simpleName))
+            }
+            dialog.getButton(android.content.DialogInterface.BUTTON_NEGATIVE)?.setText(android.R.string.ok)
+        }
+    }
+
+    private suspend fun uploadPendingSpeed() {
+        if (!SupabaseApi.isConfigured) return
+        val list = SpeedStore.pending()
+        if (list.isNotEmpty() && SupabaseApi.uploadSpeed(list)) SpeedStore.dropPending(list.size)
     }
 
     // ---------------- recording ----------------

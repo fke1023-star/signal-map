@@ -3,7 +3,7 @@ package app.signalmap
 import android.graphics.Color
 
 /** What the map is coloured by. */
-enum class Metric { COVERAGE, QUALITY }
+enum class Metric { COVERAGE, QUALITY, SPEED }
 
 /** Five-step green -> red scale. Thresholds follow common LTE/NR drive-test practice. */
 object SignalColors {
@@ -24,6 +24,12 @@ object SignalColors {
     val sinrSteps = intArrayOf(20, 13, 5, 0)
     val sinrLabels = arrayOf("≥ 20", "13…20", "5…13", "0…5", "< 0")
 
+    /** Download Mbps: >= 100 / 50 / 20 / 5 / below */
+    val speedSteps = intArrayOf(100, 50, 20, 5)
+    val speedLabels = arrayOf("≥ 100", "50…100", "20…50", "5…20", "< 5")
+
+    fun speedColor(mbps: Double) = palette[level(mbps.toInt(), speedSteps)]
+
     fun level(value: Int, steps: IntArray): Int {
         steps.forEachIndexed { i, t -> if (value >= t) return i }
         return steps.size
@@ -32,6 +38,7 @@ object SignalColors {
     fun colorFor(stat: GridStat, metric: Metric): Int? = when (metric) {
         Metric.COVERAGE -> palette[level(stat.avgRsrp, rsrpSteps)]
         Metric.QUALITY -> stat.avgSinr?.let { palette[level(it, sinrSteps)] }
+        Metric.SPEED -> null
     }
 
     /** Same colour with alpha (0-255). */

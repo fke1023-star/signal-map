@@ -30,4 +30,22 @@
     <string name="period_hint">测量开启后，每隔多久测一次并保存：</string>
     <string name="auto_start">打开应用时自动开始测量</string>
     <string name="waiting_gps">正在等待 GPS 定位…</string>
+    <string name="metric_speed">速率</string>
+    <string name="legend_speed">下载 (Mbps)</string>
+    <string name="speed_button">测速</string>
+    <string name="speed_confirm_title">开始测速？</string>
+    <string name="speed_confirm">测速固定走移动数据（不走 WiFi），在快的 5G 下一次大约消耗 50–350 MB 流量，约需 20 秒。</string>
+    <string name="speed_run">开始</string>
+    <string name="speed_title">测速</string>
+    <string name="speed_connecting">正在通过移动数据连接…</string>
+    <string name="speed_ping">延迟：%1$d ms</string>
+    <string name="speed_down">下载：%1$.1f Mbps</string>
+    <string name="speed_up">上传：%1$.1f Mbps</string>
+    <string name="speed_data">消耗流量：%1$.0f MB</string>
+    <string name="speed_network">%1$s %2$s · RSRP %3$s dBm</string>
+    <string name="speed_saved">已保存在本机，并显示在地图上（“速率”）。</string>
+    <string name="speed_no_location">没有 GPS 定位，这次结果不会显示在地图上。</string>
+    <string name="speed_no_mobile">移动数据不可用，请打开移动数据后再试。</string>
+    <string name="speed_failed">测速失败：%1$s</string>
+    <string name="speed_cell_info">%1$s %2$s · ↓ %3$.1f Mbps · ↑ %4$.1f Mbps · %5$d ms · %6$d 次测速</string>
 </resources>

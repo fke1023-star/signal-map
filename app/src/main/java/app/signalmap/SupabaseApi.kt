@@ -111,4 +111,50 @@ object SupabaseApi {
                 emptyList()
             }
         }
+
+    suspend fun uploadSpeed(list: List<SpeedRecord>): Boolean = withContext(Dispatchers.IO) {
+        if (list.isEmpty() || !isConfigured) return@withContext false
+        val arr = JSONArray()
+        list.forEach { r ->
+            arr.put(JSONObject().apply {
+                put("cell_lat", r.cellLat); put("cell_lon", r.cellLon)
+                put("mcc", r.mcc); put("mnc", r.mnc)
+                put("operator_name", r.operatorName?.take(40) ?: JSONObject.NULL)
+                put("rat", r.rat)
+                put("rsrp", r.rsrp ?: JSONObject.NULL)
+                put("down_mbps", r.downMbps); put("up_mbps", r.upMbps); put("ping_ms", r.pingMs)
+            })
+        }
+        val req = Request.Builder().url(base() + "/speed_tests").auth()
+            .header("Prefer", "return=minimal")
+            .post(arr.toString().toRequestBody(JSON)).build()
+        try { http.newCall(req).execute().use { it.isSuccessful } } catch (e: Exception) { false }
+    }
+
+    suspend fun loadSpeedGrid(south: Double, west: Double, north: Double, east: Double): List<SpeedCell> =
+        withContext(Dispatchers.IO) {
+            if (!isConfigured) return@withContext emptyList()
+            fun f(v: Double) = String.format(Locale.US, "%.3f", v)
+            val url = base() + "/speed_stats?select=*" +
+                    "&cell_lat=gte.${f(Grid.snap(south))}&cell_lat=lte.${f(north)}" +
+                    "&cell_lon=gte.${f(Grid.snap(west))}&cell_lon=lte.${f(east)}&limit=20000"
+            try {
+                http.newCall(Request.Builder().url(url).auth().get().build()).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use emptyList()
+                    val arr = JSONArray(resp.body?.string() ?: "[]")
+                    (0 until arr.length()).map { i ->
+                        val o = arr.getJSONObject(i)
+                        SpeedCell(
+                            o.getDouble("cell_lat"), o.getDouble("cell_lon"),
+                            o.getString("mcc"), o.getString("mnc"),
+                            o.optString("operator_name").takeIf { it.isNotBlank() && it != "null" },
+                            o.getString("rat"), o.getDouble("avg_down"), o.getDouble("avg_up"),
+                            o.getInt("avg_ping"), o.getInt("samples")
+                        )
+                    }
+                }
+            } catch (e: Exception) {
+                emptyList()
+            }
+        }
 }

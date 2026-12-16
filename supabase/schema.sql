@@ -49,3 +49,41 @@ where created_at > now() - interval '90 days'
 group by cell_lat, cell_lon, mcc, mnc, rat;
 
 grant select on public.grid_stats to anon;
+
+-- 4. Speed tests (same privacy rules: grid cell only, no identity)
+create table if not exists public.speed_tests (
+  id            bigserial primary key,
+  created_at    timestamptz not null default now(),
+  cell_lat      numeric(8,3) not null,
+  cell_lon      numeric(9,3) not null,
+  mcc           text not null check (mcc ~ '^[0-9]{3}$'),
+  mnc           text not null check (mnc ~ '^[0-9]{2,3}$'),
+  operator_name text check (char_length(operator_name) <= 40),
+  rat           text not null check (rat in ('LTE', 'NR')),
+  rsrp          smallint check (rsrp between -156 and -31),
+  down_mbps     real not null check (down_mbps between 0 and 10000),
+  up_mbps       real not null check (up_mbps between 0 and 10000),
+  ping_ms       integer not null check (ping_ms between 0 and 10000)
+);
+create index if not exists speed_tests_cell_idx on public.speed_tests (cell_lat, cell_lon);
+
+alter table public.speed_tests enable row level security;
+drop policy if exists "anon can insert" on public.speed_tests;
+create policy "anon can insert" on public.speed_tests for insert to anon with check (true);
+grant insert on public.speed_tests to anon;
+grant usage on sequence public.speed_tests_id_seq to anon;
+
+create or replace view public.speed_stats as
+select
+  cell_lat, cell_lon, mcc, mnc,
+  max(operator_name)              as operator_name,
+  rat,
+  round(avg(down_mbps)::numeric, 1) as avg_down,
+  round(avg(up_mbps)::numeric, 1)   as avg_up,
+  round(avg(ping_ms))::int          as avg_ping,
+  count(*)::int                     as samples
+from public.speed_tests
+where created_at > now() - interval '90 days'
+group by cell_lat, cell_lon, mcc, mnc, rat;
+
+grant select on public.speed_stats to anon;

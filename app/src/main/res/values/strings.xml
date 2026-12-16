@@ -30,4 +30,22 @@
     <string name="period_hint">How often to measure and save, while measuring is on:</string>
     <string name="auto_start">Start measuring automatically when the app opens</string>
     <string name="waiting_gps">Waiting for a GPS fix…</string>
+    <string name="metric_speed">Speed</string>
+    <string name="legend_speed">Download (Mbps)</string>
+    <string name="speed_button">Speed test</string>
+    <string name="speed_confirm_title">Run a speed test?</string>
+    <string name="speed_confirm">The test always uses mobile data (not Wi-Fi) and can use about 50–350 MB of data on fast 5G. It takes about 20 seconds.</string>
+    <string name="speed_run">Start</string>
+    <string name="speed_title">Speed test</string>
+    <string name="speed_connecting">Connecting over mobile data…</string>
+    <string name="speed_ping">Latency: %1$d ms</string>
+    <string name="speed_down">Download: %1$.1f Mbps</string>
+    <string name="speed_up">Upload: %1$.1f Mbps</string>
+    <string name="speed_data">Data used: %1$.0f MB</string>
+    <string name="speed_network">%1$s %2$s · RSRP %3$s dBm</string>
+    <string name="speed_saved">Saved to this phone and shown on the map (Speed).</string>
+    <string name="speed_no_location">No GPS fix, so this result is not placed on the map.</string>
+    <string name="speed_no_mobile">Mobile data is not available. Turn on mobile data and try again.</string>
+    <string name="speed_failed">Speed test failed: %1$s</string>
+    <string name="speed_cell_info">%1$s %2$s · ↓ %3$.1f Mbps · ↑ %4$.1f Mbps · %5$d ms · %6$d tests</string>
 </resources>
