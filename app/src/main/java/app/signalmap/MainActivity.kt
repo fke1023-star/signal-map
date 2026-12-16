@@ -43,7 +43,9 @@ import org.osmdroid.tileprovider.tilesource.TileSourceFactory
 import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.CustomZoomButtonsController
 import org.osmdroid.views.MapView
+import org.osmdroid.views.overlay.Marker
 import org.osmdroid.views.overlay.Polygon
+import android.graphics.drawable.GradientDrawable
 import org.osmdroid.views.overlay.mylocation.GpsMyLocationProvider
 import org.osmdroid.views.overlay.mylocation.MyLocationNewOverlay
 
@@ -56,6 +58,10 @@ class MainActivity : AppCompatActivity() {
     /** Cells from the shared server, keyed by "lat|lon|plmn|rat". */
     private val serverCells = HashMap<String, GridStat>()
     private val serverSpeed = HashMap<String, SpeedCell>()
+    private var serverEvents: List<NetEvent> = emptyList()
+    private var unsentEvents: List<NetEvent> = emptyList()
+    private val markers = mutableListOf<Marker>()
+    private var showEvents = true
     private val polygons = mutableListOf<Polygon>()
 
     private var operators: List<Pair<String, String>> = emptyList()   // plmn -> label
@@ -87,6 +93,7 @@ class MainActivity : AppCompatActivity() {
 
         LocalStore.init(this)
         SpeedStore.init(this)
+        EventStore.init(this)
         b = ActivityMainBinding.inflate(layoutInflater)
         setContentView(b.root)
 
@@ -112,6 +119,7 @@ class MainActivity : AppCompatActivity() {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch { RecorderService.status.collect { renderStatus(it) } }
+                launch { EventStore.events.collect { redraw() } }
                 launch {
                     SpeedStore.cells.collect {
                         refreshOperators()
@@ -194,7 +202,11 @@ class MainActivity : AppCompatActivity() {
             redraw()   // local data right away
             val bb = map.boundingBox
             val rows = SupabaseApi.loadGrid(bb.latSouth, bb.lonWest, bb.latNorth, bb.lonEast)
-            rows.forEach { serverCells["${it.lat}|${it.lon}|${it.plmn}|${it.rat}"] = it }
+            rows.forEach { serverCells[LocalStore.key(it.lat, it.lon, it.plmn, it.rat + (it.mode?.let { m -> "/$m" } ?: ""))] = it }
+            if (SupabaseApi.isConfigured) {
+                serverEvents = SupabaseApi.loadEvents(bb.latSouth, bb.lonWest, bb.latNorth, bb.lonEast)
+                unsentEvents = EventStore.pending()
+            }
             SupabaseApi.loadSpeedGrid(bb.latSouth, bb.lonWest, bb.latNorth, bb.lonEast)
                 .forEach { serverSpeed["${it.lat}|${it.lon}|${it.plmn}|${it.rat}"] = it }
             refreshOperators()
@@ -205,6 +217,69 @@ class MainActivity : AppCompatActivity() {
     private fun clearPolygons() {
         map.overlays.removeAll(polygons.toSet())
         polygons.clear()
+        map.overlays.removeAll(markers.toSet())
+        markers.clear()
+    }
+
+    private fun ratMatches(rat: String, mode: String?): Boolean = when (ratFilter) {
+        null -> true
+        "SA" -> rat == "NR" && (mode == null || mode == Mode.SA)
+        else -> rat == ratFilter
+    }
+
+    /** Event markers: no service, 5G fallback, data failure with good signal. */
+    private fun drawEvents(plmn: String) {
+        if (!showEvents) return
+        val bb = map.boundingBox
+        val src = if (SupabaseApi.isConfigured) serverEvents + unsentEvents else EventStore.events.value
+        val groups = src
+            .filter { it.type != EventType.PDU_CHANGE && it.cellLat != null && it.cellLon != null }
+            .filter { it.plmn == null || it.plmn == plmn }
+            .groupBy { Triple(it.cellLat, it.cellLon, it.type) }
+        val dp = resources.displayMetrics.density
+        for ((k, list) in groups) {
+            val lat = k.first!!.toDouble(); val lon = k.second!!.toDouble()
+            if (lat > bb.latNorth || lat + Grid.STEP < bb.latSouth || lon > bb.lonEast || lon + Grid.STEP < bb.lonWest) continue
+            // Each type at its own spot inside the square, so they don't hide each other.
+            val (dx, color) = when (k.third) {
+                EventType.NO_SERVICE -> 0.25 to Color.rgb(0x20, 0x20, 0x20)
+                EventType.FALLBACK -> 0.5 to Color.rgb(0x7B, 0x3F, 0xE4)
+                else -> 0.75 to Color.rgb(0x15, 0x65, 0xC0)
+            }
+            val m = Marker(map).apply {
+                position = GeoPoint(lat + Grid.STEP * 0.5, lon + Grid.STEP * dx)
+                setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                icon = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(color)
+                    setStroke((2 * dp).toInt(), Color.WHITE)
+                    val size = ((if (list.size > 1) 16 else 12) * dp).toInt()
+                    setSize(size, size)
+                }
+                infoWindow = null
+                setOnMarkerClickListener { _, _ -> showEventInfo(k.third, list); true }
+            }
+            map.overlays.add(m)
+            markers += m
+        }
+    }
+
+    private fun modeLabel(m: String?) = when (m) {
+        Mode.SA -> "5G SA"; Mode.NSA -> "5G NSA"; Mode.LTE -> "4G"; Mode.LEGACY -> "2G/3G"
+        Mode.NONE -> getString(R.string.mode_none); else -> m ?: "–"
+    }
+
+    private fun showEventInfo(type: String, list: List<NetEvent>) {
+        val msg = when (type) {
+            EventType.NO_SERVICE -> getString(R.string.ev_no_service_info, list.size,
+                list.mapNotNull { it.durationSec }.maxOrNull() ?: 0)
+            EventType.FALLBACK -> getString(R.string.ev_fallback_info, list.size,
+                list.groupingBy { "${modeLabel(it.fromMode)}→${modeLabel(it.toMode)}" }.eachCount()
+                    .entries.joinToString(", ") { "${it.key} ×${it.value}" })
+            else -> getString(R.string.ev_data_fail_info, list.size,
+                list.mapNotNull { it.rsrp }.maxOrNull()?.toString() ?: "–")
+        }
+        Snackbar.make(b.root, msg, Snackbar.LENGTH_LONG).setAnchorView(b.bottomPanel).show()
     }
 
     /** Server data, with this phone's own cells filling the gaps (or everything, when offline). */
@@ -245,7 +320,7 @@ class MainActivity : AppCompatActivity() {
 
         if (metric == Metric.SPEED) {
             val shown = allSpeedCells()
-                .filter { it.plmn == plmn && (ratFilter == null || it.rat == ratFilter) }
+                .filter { it.plmn == plmn && ratMatches(it.rat, null) }
                 .filter {
                     it.lat + Grid.STEP >= bb.latSouth && it.lat <= bb.latNorth &&
                             it.lon + Grid.STEP >= bb.lonWest && it.lon <= bb.lonEast
@@ -253,13 +328,14 @@ class MainActivity : AppCompatActivity() {
                 .groupBy { it.lat to it.lon }
                 .map { (_, list) -> list.maxBy { it.avgDown } }
             shown.forEach { s -> addSquare(s.lat, s.lon, SignalColors.speedColor(s.avgDown)) { showSpeedInfo(s) } }
+            drawEvents(plmn)
             map.invalidate()
             updateEmptyHint(shown.size)
             return
         }
 
         val shown = allCells()
-            .filter { it.plmn == plmn && (ratFilter == null || it.rat == ratFilter) }
+            .filter { it.plmn == plmn && ratMatches(it.rat, it.mode) }
             .filter {
                 it.lat + Grid.STEP >= bb.latSouth && it.lat <= bb.latNorth &&
                         it.lon + Grid.STEP >= bb.lonWest && it.lon <= bb.lonEast
@@ -272,6 +348,7 @@ class MainActivity : AppCompatActivity() {
             val color = SignalColors.colorFor(s, metric) ?: continue
             addSquare(s.lat, s.lon, color) { showCellInfo(s) }
         }
+        drawEvents(plmn)
         map.invalidate()
         updateEmptyHint(shown.size)
     }
@@ -303,9 +380,12 @@ class MainActivity : AppCompatActivity() {
         b.ratGroup.check(R.id.ratAll)
         b.ratGroup.addOnButtonCheckedListener { _, id, checked ->
             if (!checked) return@addOnButtonCheckedListener
-            ratFilter = when (id) { R.id.rat4g -> "LTE"; R.id.rat5g -> "NR"; else -> null }
+            ratFilter = when (id) { R.id.rat4g -> "LTE"; R.id.rat5g -> "NR"; R.id.ratSa -> "SA"; else -> null }
             redraw()
         }
+        b.showEvents.isChecked = showEvents
+        b.showEvents.setOnCheckedChangeListener { _, on -> showEvents = on; redraw() }
+        b.detailsButton.setOnClickListener { showDetails() }
         b.metricGroup.check(R.id.metricCoverage)
         b.metricGroup.addOnButtonCheckedListener { _, id, checked ->
             if (!checked) return@addOnButtonCheckedListener
@@ -422,6 +502,65 @@ class MainActivity : AppCompatActivity() {
             }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
+    }
+
+    // ---------------- network details ----------------
+
+    private fun showDetails() {
+        val dp = resources.displayMetrics.density
+        val text = TextView(this).apply {
+            textSize = 13f
+            setTextIsSelectable(true)
+            setPadding((24 * dp).toInt(), (12 * dp).toInt(), (24 * dp).toInt(), 0)
+            setText(R.string.details_loading)
+        }
+        val scroll = android.widget.ScrollView(this).apply { addView(text) }
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.details_title)
+            .setView(scroll)
+            .setPositiveButton(android.R.string.ok, null)
+            .show()
+        lifecycleScope.launch {
+            val snap = NetworkMonitor(this@MainActivity).snapshot()
+            val samples = SignalReader(this@MainActivity).readAll()
+            val ev = EventStore.events.value
+            fun count(t: String) = ev.count { it.type == t }
+            text.text = buildString {
+                append(getString(R.string.details_radio)).append("\n")
+                samples.forEach {
+                    val tech = if (it.rat == "NR") "5G" else "4G"
+                    append("  ${it.operatorName ?: it.mcc + "-" + it.mnc} (${it.mcc}-${it.mnc}) $tech · RSRP ${it.rsrp}")
+                    it.sinr?.let { v -> append(" · SINR $v") }
+                    append("\n")
+                }
+                append(getString(R.string.details_mode, modeLabel(snap.mode),
+                    getString(if (snap.inService) R.string.in_service else R.string.mode_none))).append("\n\n")
+
+                append(getString(R.string.details_data)).append("\n")
+                append("  ").append(
+                    if (snap.probe.ok) getString(R.string.details_probe_ok, snap.probe.ms)
+                    else getString(R.string.details_probe_fail, snap.probe.error ?: "–")
+                ).append("\n\n")
+
+                append(getString(R.string.details_pdu)).append("\n")
+                val p = snap.pdu
+                if (p == null) append("  –\n") else {
+                    append("  ${getString(R.string.details_stack)}: ${p.stack}\n")
+                    if (p.ipv4.isNotEmpty()) append("  IPv4: ${p.ipv4.joinToString()}\n")
+                    if (p.ipv6.isNotEmpty()) append("  IPv6: ${p.ipv6.joinToString()}\n")
+                    append("  MTU: ${if (p.mtu > 0) p.mtu else "–"}\n")
+                    append("  DNS: ${p.dns.joinToString().ifEmpty { "–" }}\n")
+                    append("  ${getString(R.string.details_cgnat)}: ${getString(if (p.cgnat) R.string.yes else R.string.no)}\n")
+                    p.iface?.let { append("  ${getString(R.string.details_iface)}: $it\n") }
+                }
+                snap.egress?.let {
+                    append("  ${getString(R.string.details_egress)}: ${it.ip}\n")
+                    append("    ${listOfNotNull(it.org, it.city, it.country).joinToString(" · ")}\n")
+                }
+                append("\n").append(getString(R.string.details_events, count(EventType.NO_SERVICE),
+                    count(EventType.FALLBACK), count(EventType.DATA_FAIL), count(EventType.PDU_CHANGE)))
+            }
+        }
     }
 
     // ---------------- speed test ----------------
@@ -576,12 +715,16 @@ class MainActivity : AppCompatActivity() {
         }
         val now = if (!s.running) "" else if (s.waitingGps) getString(R.string.waiting_gps)
         else if (s.latest.isEmpty()) getString(R.string.no_signal) else s.latest.joinToString("\n") {
-            val tech = if (it.rat == "NR") "5G" else "4G"
+            val tech = if (it.rat == "NR") "5G ${it.mode ?: ""}".trim() else "4G"
             "${it.operatorName ?: it.mcc + "-" + it.mnc} $tech · RSRP ${it.rsrp} dBm" +
                     (it.sinr?.let { v -> " · SINR $v dB" } ?: "")
         }
         b.statusText.text = buildString {
             if (now.isNotEmpty()) append(now).append("\n")
+            if (s.running && (s.probeOk + s.probeFail) > 0) {
+                append(getString(R.string.status_probe, s.probeOk, s.probeOk + s.probeFail,
+                    s.lastProbeMs?.let { "$it ms" } ?: (s.lastProbeError ?: "–"), s.events)).append("\n")
+            }
             if (SupabaseApi.isConfigured) {
                 append(getString(R.string.status_counts, s.recorded, s.uploaded, s.pending))
                 s.lastError?.let { append("\n").append(it) }

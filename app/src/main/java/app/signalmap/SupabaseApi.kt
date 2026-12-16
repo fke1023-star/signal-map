@@ -22,7 +22,8 @@ data class GridStat(
     val avgRsrp: Int,
     val avgRsrq: Int?,
     val avgSinr: Int?,
-    val samples: Int
+    val samples: Int,
+    val mode: String? = null     // NR cells: "SA" or "NSA"
 ) {
     val plmn get() = "$mcc-$mnc"
 }
@@ -62,6 +63,7 @@ object SupabaseApi {
                 put("rsrp", u.s.rsrp)
                 put("rsrq", u.s.rsrq ?: JSONObject.NULL)
                 put("sinr", u.s.sinr ?: JSONObject.NULL)
+                put("mode", u.s.mode ?: JSONObject.NULL)
             })
         }
         val req = Request.Builder()
@@ -103,7 +105,8 @@ object SupabaseApi {
                             avgRsrp = o.getInt("avg_rsrp"),
                             avgRsrq = if (o.isNull("avg_rsrq")) null else o.getInt("avg_rsrq"),
                             avgSinr = if (o.isNull("avg_sinr")) null else o.getInt("avg_sinr"),
-                            samples = o.getInt("samples")
+                            samples = o.getInt("samples"),
+                            mode = o.optString("mode").takeIf { it == "SA" || it == "NSA" }
                         )
                     }
                 }
@@ -150,6 +153,55 @@ object SupabaseApi {
                             o.optString("operator_name").takeIf { it.isNotBlank() && it != "null" },
                             o.getString("rat"), o.getDouble("avg_down"), o.getDouble("avg_up"),
                             o.getInt("avg_ping"), o.getInt("samples")
+                        )
+                    }
+                }
+            } catch (e: Exception) {
+                emptyList()
+            }
+        }
+
+    suspend fun uploadEvents(list: List<NetEvent>): Boolean = withContext(Dispatchers.IO) {
+        if (list.isEmpty() || !isConfigured) return@withContext false
+        val arr = JSONArray()
+        list.forEach { e ->
+            arr.put(JSONObject().apply {
+                put("type", e.type)
+                put("cell_lat", e.cellLat ?: JSONObject.NULL); put("cell_lon", e.cellLon ?: JSONObject.NULL)
+                put("mcc", e.mcc ?: JSONObject.NULL); put("mnc", e.mnc ?: JSONObject.NULL)
+                put("operator_name", e.operatorName?.take(40) ?: JSONObject.NULL)
+                put("from_mode", e.fromMode ?: JSONObject.NULL); put("to_mode", e.toMode ?: JSONObject.NULL)
+                put("rsrp", e.rsrp ?: JSONObject.NULL); put("duration_sec", e.durationSec ?: JSONObject.NULL)
+                // PDU details contain the phone's own IP addresses: keep only the non-identifying part.
+                put("detail", e.detail?.substringBefore(" | ipv4=")?.take(200) ?: JSONObject.NULL)
+            })
+        }
+        val req = Request.Builder().url(base() + "/network_events").auth()
+            .header("Prefer", "return=minimal")
+            .post(arr.toString().toRequestBody(JSON)).build()
+        try { http.newCall(req).execute().use { it.isSuccessful } } catch (e: Exception) { false }
+    }
+
+    suspend fun loadEvents(south: Double, west: Double, north: Double, east: Double): List<NetEvent> =
+        withContext(Dispatchers.IO) {
+            if (!isConfigured) return@withContext emptyList()
+            fun f(v: Double) = String.format(Locale.US, "%.3f", v)
+            val url = base() + "/recent_events?select=*" +
+                    "&cell_lat=gte.${f(Grid.snap(south))}&cell_lat=lte.${f(north)}" +
+                    "&cell_lon=gte.${f(Grid.snap(west))}&cell_lon=lte.${f(east)}&limit=5000"
+            try {
+                http.newCall(Request.Builder().url(url).auth().get().build()).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use emptyList()
+                    val arr = JSONArray(resp.body?.string() ?: "[]")
+                    (0 until arr.length()).map { i ->
+                        val o = arr.getJSONObject(i)
+                        fun str(k: String) = o.optString(k).takeIf { it.isNotBlank() && it != "null" }
+                        NetEvent(
+                            o.getString("type"), str("cell_lat"), str("cell_lon"), str("mcc"), str("mnc"),
+                            str("operator_name"), str("from_mode"), str("to_mode"),
+                            if (o.isNull("rsrp")) null else o.getInt("rsrp"),
+                            if (o.isNull("duration_sec")) null else o.getInt("duration_sec"),
+                            str("detail")
                         )
                     }
                 }

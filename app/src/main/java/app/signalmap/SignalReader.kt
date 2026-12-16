@@ -22,7 +22,8 @@ data class SignalSample(
     val rat: String,        // "LTE" or "NR"
     val rsrp: Int,          // dBm
     val rsrq: Int?,         // dB
-    val sinr: Int?          // dB
+    val sinr: Int?,         // dB
+    val mode: String? = null // for NR: "SA" or "NSA"
 )
 
 /**

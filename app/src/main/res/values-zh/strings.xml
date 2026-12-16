@@ -48,4 +48,27 @@
     <string name="speed_no_mobile">移动数据不可用，请打开移动数据后再试。</string>
     <string name="speed_failed">测速失败：%1$s</string>
     <string name="speed_cell_info">%1$s %2$s · ↓ %3$.1f Mbps · ↑ %4$.1f Mbps · %5$d ms · %6$d 次测速</string>
+    <string name="show_events">事件</string>
+    <string name="mode_none">无服务</string>
+    <string name="in_service">在服务</string>
+    <string name="yes">是</string>
+    <string name="no">否</string>
+    <string name="ev_no_service_info">此处无服务 %1$d 次，最长 %2$d 秒</string>
+    <string name="ev_fallback_info">此处回落 %1$d 次 · %2$s</string>
+    <string name="ev_data_fail_info">有信号但数据不通 %1$d 次，RSRP 最高 %2$s dBm（疑似核心网/传输问题）</string>
+    <string name="status_probe">数据探测 %1$d/%2$d 成功 · 上次 %3$s · 事件 %4$d</string>
+    <string name="details_button">详情</string>
+    <string name="details_title">网络详情</string>
+    <string name="details_loading">正在检查移动数据…</string>
+    <string name="details_radio">无线</string>
+    <string name="details_mode">  数据卡制式：%1$s · %2$s</string>
+    <string name="details_data">移动数据探测</string>
+    <string name="details_probe_ok">成功 · %1$d ms</string>
+    <string name="details_probe_fail">失败 · %1$s</string>
+    <string name="details_pdu">PDU 会话（移动数据）</string>
+    <string name="details_stack">IP 类型</string>
+    <string name="details_cgnat">IPv4 经运营商 NAT</string>
+    <string name="details_iface">接口</string>
+    <string name="details_egress">出口公网 IP</string>
+    <string name="details_events">本机已保存事件：无服务 %1$d · 5G 回落 %2$d · 数据不通 %3$d · PDU 变化 %4$d</string>
 </resources>

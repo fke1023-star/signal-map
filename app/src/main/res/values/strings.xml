@@ -48,4 +48,27 @@
     <string name="speed_no_mobile">Mobile data is not available. Turn on mobile data and try again.</string>
     <string name="speed_failed">Speed test failed: %1$s</string>
     <string name="speed_cell_info">%1$s %2$s · ↓ %3$.1f Mbps · ↑ %4$.1f Mbps · %5$d ms · %6$d tests</string>
+    <string name="show_events">Events</string>
+    <string name="mode_none">No service</string>
+    <string name="in_service">In service</string>
+    <string name="yes">yes</string>
+    <string name="no">no</string>
+    <string name="ev_no_service_info">No service here: %1$d time(s), longest %2$d s</string>
+    <string name="ev_fallback_info">Fallback here: %1$d time(s) · %2$s</string>
+    <string name="ev_data_fail_info">Data not working despite signal: %1$d time(s), RSRP up to %2$s dBm (suspect core / transport)</string>
+    <string name="status_probe">Data check %1$d/%2$d OK · last %3$s · events %4$d</string>
+    <string name="details_button">Details</string>
+    <string name="details_title">Network details</string>
+    <string name="details_loading">Checking mobile data…</string>
+    <string name="details_radio">Radio</string>
+    <string name="details_mode">  Data SIM mode: %1$s · %2$s</string>
+    <string name="details_data">Mobile data check</string>
+    <string name="details_probe_ok">OK · %1$d ms</string>
+    <string name="details_probe_fail">FAILED · %1$s</string>
+    <string name="details_pdu">PDU session (mobile data)</string>
+    <string name="details_stack">IP type</string>
+    <string name="details_cgnat">IPv4 behind carrier NAT</string>
+    <string name="details_iface">Interface</string>
+    <string name="details_egress">Public egress IP</string>
+    <string name="details_events">Saved events on this phone: no service %1$d · 5G fallback %2$d · data failure %3$d · PDU change %4$d</string>
 </resources>

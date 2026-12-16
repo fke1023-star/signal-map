@@ -55,11 +55,11 @@ object LocalStore {
             for (u in rows) {
                 val lat = u.cellLat.toDouble()
                 val lon = u.cellLon.toDouble()
-                val k = key(lat, lon, "${u.s.mcc}-${u.s.mnc}", u.s.rat)
+                val k = key(lat, lon, "${u.s.mcc}-${u.s.mnc}", u.s.rat + (u.s.mode?.let { "/$it" } ?: ""))
                 val old = m[k]
                 m[k] = if (old == null) GridStat(
                     lat, lon, u.s.mcc, u.s.mnc, u.s.operatorName, u.s.rat,
-                    u.s.rsrp, u.s.rsrq, u.s.sinr, 1
+                    u.s.rsrp, u.s.rsrq, u.s.sinr, 1, u.s.mode
                 ) else old.copy(
                     avgRsrp = avg(old.avgRsrp, u.s.rsrp, old.samples)!!,
                     avgRsrq = avg(old.avgRsrq, u.s.rsrq, old.samples),
@@ -117,9 +117,10 @@ object LocalStore {
                     o.getInt("rsrp"),
                     if (o.has("rsrq")) o.getInt("rsrq") else null,
                     if (o.has("sinr")) o.getInt("sinr") else null,
-                    o.getInt("n")
+                    o.getInt("n"),
+                    o.optString("mode").takeIf { it.isNotBlank() }
                 )
-                key(g.lat, g.lon, g.plmn, g.rat) to g
+                key(g.lat, g.lon, g.plmn, g.rat + (g.mode?.let { "/$it" } ?: "")) to g
             }
         } catch (e: Exception) {
             emptyMap()
@@ -136,6 +137,7 @@ object LocalStore {
                 g.avgRsrq?.let { put("rsrq", it) }
                 g.avgSinr?.let { put("sinr", it) }
                 put("n", g.samples)
+                g.mode?.let { put("mode", it) }
             })
         }
         val tmp = File(dir, "cells.tmp")
@@ -150,6 +152,7 @@ object LocalStore {
         put("rat", u.s.rat); put("rsrp", u.s.rsrp)
         u.s.rsrq?.let { put("rsrq", it) }
         u.s.sinr?.let { put("sinr", it) }
+        u.s.mode?.let { put("mode", it) }
         put("t", System.currentTimeMillis())
     }
 
@@ -162,7 +165,8 @@ object LocalStore {
                 o.optString("op").takeIf { it.isNotBlank() }, o.getString("rat"),
                 o.getInt("rsrp"),
                 if (o.has("rsrq")) o.getInt("rsrq") else null,
-                if (o.has("sinr")) o.getInt("sinr") else null
+                if (o.has("sinr")) o.getInt("sinr") else null,
+                o.optString("mode").takeIf { it.isNotBlank() }
             )
         )
     } catch (e: Exception) {
