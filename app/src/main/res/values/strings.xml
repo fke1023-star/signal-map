@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Signal Map</string>
+    <string name="operator">Operator</string>
+    <string name="rat_all">4G+5G</string>
+    <string name="metric_coverage">Coverage</string>
+    <string name="metric_quality">Quality</string>
+    <string name="legend_rsrp">RSRP (dBm)</string>
+    <string name="legend_sinr">SINR (dB)</string>
+    <string name="start">Start measuring</string>
+    <string name="stop">Stop</string>
+    <string name="status_idle">Tap “Start measuring” and walk or drive around. Your phone’s signal is added to the shared map — only the ~100 m square, never your exact position or identity.</string>
+    <string name="status_counts">Recorded %1$d · uploaded %2$d · waiting %3$d</string>
+    <string name="no_signal">No LTE/5G signal right now</string>
+    <string name="zoom_in">Zoom in to see the signal grid</string>
+    <string name="no_data_here">No measurements for this operator here yet.\nBe the first: tap “Start measuring”.</string>
+    <string name="need_location">Location permission is needed to place measurements on the map.</string>
+    <string name="err_upload">Upload failed — will retry.</string>
+    <string name="config_missing">Server not configured: set SUPABASE_URL and SUPABASE_ANON_KEY in local.properties and rebuild.</string>
+    <string name="cell_info">%1$s %2$s · RSRP %3$d dBm · RSRQ %4$s dB · SINR %5$s dB · %6$d samples</string>
+    <string name="notif_channel">Measuring</string>
+    <string name="notif_title">Measuring signal</string>
+    <string name="notif_starting">Waiting for GPS…</string>
+</resources>

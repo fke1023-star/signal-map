@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">信号地图</string>
+    <string name="operator">运营商</string>
+    <string name="rat_all">4G+5G</string>
+    <string name="metric_coverage">覆盖</string>
+    <string name="metric_quality">质量</string>
+    <string name="legend_rsrp">RSRP (dBm)</string>
+    <string name="legend_sinr">SINR (dB)</string>
+    <string name="start">开始测量</string>
+    <string name="stop">停止</string>
+    <string name="status_idle">点“开始测量”，然后走一走或开车转一转。手机的信号会加入共享地图——只记录约 100 米的方格，不记录您的精确位置和身份。</string>
+    <string name="status_counts">已记录 %1$d · 已上传 %2$d · 待上传 %3$d</string>
+    <string name="no_signal">当前没有 4G/5G 信号</string>
+    <string name="zoom_in">放大地图以查看信号方格</string>
+    <string name="no_data_here">这里还没有该运营商的数据。\n点“开始测量”来贡献第一批吧。</string>
+    <string name="need_location">需要位置权限，才能把测量结果放到地图上。</string>
+    <string name="err_upload">上传失败，稍后自动重试。</string>
+    <string name="config_missing">服务器未配置：请在 local.properties 中设置 SUPABASE_URL 和 SUPABASE_ANON_KEY 后重新编译。</string>
+    <string name="cell_info">%1$s %2$s · RSRP %3$d dBm · RSRQ %4$s dB · SINR %5$s dB · %6$d 个样本</string>
+    <string name="notif_channel">测量中</string>
+    <string name="notif_title">正在测量信号</string>
+    <string name="notif_starting">等待 GPS 定位…</string>
+</resources>
