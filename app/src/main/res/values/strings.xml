@@ -22,4 +22,12 @@
     <string name="notif_channel">Measuring</string>
     <string name="notif_title">Measuring signal</string>
     <string name="notif_starting">Waiting for GPS…</string>
+    <string name="period_sec">%1$d s</string>
+    <string name="period_min">%1$d min</string>
+    <string name="period_button">Measure every %1$s ⚙</string>
+    <string name="period_button_auto">Measure every %1$s · auto-start ⚙</string>
+    <string name="period_title">Measurement settings</string>
+    <string name="period_hint">How often to measure and save, while measuring is on:</string>
+    <string name="auto_start">Start measuring automatically when the app opens</string>
+    <string name="waiting_gps">Waiting for a GPS fix…</string>
 </resources>

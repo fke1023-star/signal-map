@@ -219,10 +219,18 @@
                     android:textSize="12sp" />
 
                 <com.google.android.material.button.MaterialButton
+                    android:id="@+id/periodButton"
+                    style="?attr/materialButtonOutlinedStyle"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:textSize="13sp" />
+
+                <com.google.android.material.button.MaterialButton
                     android:id="@+id/recordButton"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
+                    android:layout_marginTop="2dp"
                     android:text="@string/start"
                     app:icon="@drawable/ic_record" />
             </LinearLayout>

@@ -9,6 +9,9 @@ import android.os.Bundle
 import android.view.View
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
+import android.widget.CheckBox
+import android.widget.RadioButton
+import android.widget.RadioGroup
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
@@ -19,6 +22,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import app.signalmap.databinding.ActivityMainBinding
 import com.google.android.gms.location.LocationServices
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.snackbar.Snackbar
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -85,6 +89,13 @@ class MainActivity : AppCompatActivity() {
         b.recordButton.setOnClickListener {
             if (RecorderService.status.value.running) RecorderService.stop(this)
             else startRecording()
+        }
+        updatePeriodButton()
+        b.periodButton.setOnClickListener { showPeriodDialog() }
+
+        // Optional: start measuring as soon as the app opens.
+        if (savedInstanceState == null && Settings.autoStart(this) && !RecorderService.status.value.running) {
+            startRecording()
         }
 
         lifecycleScope.launch {
@@ -309,6 +320,50 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    // ---------------- settings ----------------
+
+    private fun updatePeriodButton() {
+        val p = Settings.label(this, Settings.periodSec(this))
+        b.periodButton.text = getString(
+            if (Settings.autoStart(this)) R.string.period_button_auto else R.string.period_button, p
+        )
+    }
+
+    private fun showPeriodDialog() {
+        val dp = resources.displayMetrics.density
+        val current = Settings.periodSec(this)
+        val group = RadioGroup(this)
+        Settings.PERIODS.forEachIndexed { i, sec ->
+            group.addView(RadioButton(this).apply {
+                id = 1000 + i
+                text = Settings.label(this@MainActivity, sec)
+                isChecked = sec == current
+            })
+        }
+        val auto = CheckBox(this).apply {
+            setText(R.string.auto_start)
+            isChecked = Settings.autoStart(this@MainActivity)
+        }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding((24 * dp).toInt(), (8 * dp).toInt(), (24 * dp).toInt(), 0)
+            addView(TextView(this@MainActivity).apply { setText(R.string.period_hint); textSize = 13f })
+            addView(group)
+            addView(auto)
+        }
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.period_title)
+            .setView(box)
+            .setPositiveButton(android.R.string.ok) { _, _ ->
+                val idx = group.checkedRadioButtonId - 1000
+                Settings.PERIODS.getOrNull(idx)?.let { Settings.setPeriodSec(this, it) }
+                Settings.setAutoStart(this, auto.isChecked)
+                updatePeriodButton()   // a running recorder picks up the new period on its next tick
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
     // ---------------- recording ----------------
 
     private fun hasLocation() =
@@ -341,7 +396,8 @@ class MainActivity : AppCompatActivity() {
             b.statusText.setText(R.string.status_idle)
             return
         }
-        val now = if (!s.running) "" else if (s.latest.isEmpty()) getString(R.string.no_signal) else s.latest.joinToString("\n") {
+        val now = if (!s.running) "" else if (s.waitingGps) getString(R.string.waiting_gps)
+        else if (s.latest.isEmpty()) getString(R.string.no_signal) else s.latest.joinToString("\n") {
             val tech = if (it.rat == "NR") "5G" else "4G"
             "${it.operatorName ?: it.mcc + "-" + it.mnc} $tech · RSRP ${it.rsrp} dBm" +
                     (it.sinr?.let { v -> " · SINR $v dB" } ?: "")

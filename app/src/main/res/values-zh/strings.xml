@@ -22,4 +22,12 @@
     <string name="notif_channel">测量中</string>
     <string name="notif_title">正在测量信号</string>
     <string name="notif_starting">等待 GPS 定位…</string>
+    <string name="period_sec">%1$d 秒</string>
+    <string name="period_min">%1$d 分钟</string>
+    <string name="period_button">测量周期：每 %1$s ⚙</string>
+    <string name="period_button_auto">测量周期：每 %1$s · 自动开始 ⚙</string>
+    <string name="period_title">测量设置</string>
+    <string name="period_hint">测量开启后，每隔多久测一次并保存：</string>
+    <string name="auto_start">打开应用时自动开始测量</string>
+    <string name="waiting_gps">正在等待 GPS 定位…</string>
 </resources>

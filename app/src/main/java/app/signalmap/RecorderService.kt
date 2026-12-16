@@ -38,7 +38,8 @@ data class RecorderStatus(
     val recorded: Int = 0,
     val uploaded: Int = 0,
     val pending: Int = 0,
-    val lastError: String? = null
+    val lastError: String? = null,
+    val waitingGps: Boolean = false
 )
 
 /**
@@ -69,12 +70,13 @@ class RecorderService : Service() {
     private lateinit var reader: SignalReader
     private val fused by lazy { LocationServices.getFusedLocationProviderClient(this) }
 
-    // Skip writing the same cell + same values again and again while standing still.
-    private var lastKey: String? = null
+    // Newest GPS fix; the measurement timer uses it on every tick.
+    @Volatile private var lastFix: Location? = null
+    private var locIntervalMs = 0L
 
     private val callback = object : LocationCallback() {
         override fun onLocationResult(result: LocationResult) {
-            result.lastLocation?.let { loc -> scope.launch { onLocation(loc) } }
+            result.lastLocation?.let { lastFix = it }
         }
     }
 
@@ -104,12 +106,16 @@ class RecorderService : Service() {
         if (_status.value.running) return START_STICKY
 
         _status.value = RecorderStatus(running = true)
-        val req = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 5_000L)
-            .setMinUpdateDistanceMeters(20f)
-            .setMinUpdateIntervalMillis(3_000L)
-            .build()
-        fused.requestLocationUpdates(req, callback, Looper.getMainLooper())
 
+        // Measure on a fixed timer: every period, take the newest GPS fix and the signal, save it.
+        scope.launch {
+            while (isActive) {
+                val periodMs = Settings.periodSec(this@RecorderService) * 1000L
+                ensureLocationUpdates(periodMs)
+                measureOnce(periodMs)
+                delay(periodMs)
+            }
+        }
         scope.launch {
             while (isActive) {
                 delay(FLUSH_MS)
@@ -119,25 +125,45 @@ class RecorderService : Service() {
         return START_STICKY
     }
 
-    private suspend fun onLocation(loc: Location) {
-        if (loc.hasAccuracy() && loc.accuracy > 50f) return   // too imprecise for a 100 m grid
+    /** GPS update rate follows the measurement period (2 s ... 30 s) to save battery on long periods. */
+    @SuppressLint("MissingPermission")
+    private fun ensureLocationUpdates(periodMs: Long) {
+        val wanted = periodMs.coerceIn(2_000L, 30_000L)
+        if (wanted == locIntervalMs) return
+        locIntervalMs = wanted
+        fused.removeLocationUpdates(callback)
+        val req = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, wanted)
+            .setMinUpdateIntervalMillis(1_000L)
+            .build()
+        fused.requestLocationUpdates(req, callback, Looper.getMainLooper())
+    }
+
+    private suspend fun measureOnce(periodMs: Long) {
         val samples = reader.readAll()
-        if (samples.isEmpty()) {
-            _status.value = _status.value.copy(latest = emptyList())
+        val loc = lastFix
+        val maxAge = maxOf(periodMs * 2, 30_000L)
+        val fresh = loc != null &&
+                (System.currentTimeMillis() - loc.time) <= maxAge &&
+                (!loc.hasAccuracy() || loc.accuracy <= 50f)   // too imprecise for a 100 m grid
+        if (!fresh) {
+            _status.value = _status.value.copy(latest = samples, waitingGps = true)
             return
         }
-        val lat = Grid.key(loc.latitude)
+        if (samples.isEmpty()) {
+            _status.value = _status.value.copy(latest = emptyList(), waitingGps = false)
+            return
+        }
+        val lat = Grid.key(loc!!.latitude)
         val lon = Grid.key(loc.longitude)
-        val key = lat + lon + samples.joinToString { "${it.mcc}${it.mnc}${it.rat}${it.rsrp}" }
-        val newRows = if (key == lastKey) emptyList() else samples.map { Upload(lat, lon, it) }
-        lastKey = key
+        val newRows = samples.map { Upload(lat, lon, it) }
         LocalStore.add(newRows)   // saved on the phone first
 
         val pending = LocalStore.pendingCount.value
         _status.value = _status.value.copy(
             latest = samples,
             recorded = _status.value.recorded + newRows.size,
-            pending = pending
+            pending = pending,
+            waitingGps = false
         )
         updateNotification(samples)
         if (pending >= BATCH) flush()
