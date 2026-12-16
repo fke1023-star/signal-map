@@ -64,7 +64,9 @@ class SpeedTest(private val context: Context) {
         val network = cellularNetwork() ?: throw NoMobileDataException()
         val http = OkHttpClient.Builder()
             .socketFactory(network.socketFactory)
-            .dns { host -> network.getAllByName(host).toList() }
+            .dns(object : okhttp3.Dns {
+                override fun lookup(hostname: String) = network.getAllByName(hostname).toList()
+            })
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(15, TimeUnit.SECONDS)
             .writeTimeout(15, TimeUnit.SECONDS)
