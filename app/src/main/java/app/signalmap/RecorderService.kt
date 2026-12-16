@@ -57,36 +57,6 @@ class RecorderService : Service() {
         private val _status = MutableStateFlow(RecorderStatus())
         val status: StateFlow<RecorderStatus> = _status
 
-        /** This phone's own measurements, averaged per grid cell, so they show on the map at once. */
-        private val _localCells = MutableStateFlow<Map<String, GridStat>>(emptyMap())
-        val localCells: StateFlow<Map<String, GridStat>> = _localCells
-
-        private fun addLocal(rows: List<Upload>) {
-            if (rows.isEmpty()) return
-            val m = _localCells.value.toMutableMap()
-            for (u in rows) {
-                val lat = u.cellLat.toDouble()
-                val lon = u.cellLon.toDouble()
-                val key = "$lat|$lon|${u.s.mcc}-${u.s.mnc}|${u.s.rat}"
-                val old = m[key]
-                fun avg(a: Int?, b: Int?, n: Int): Int? = when {
-                    a == null -> b
-                    b == null -> a
-                    else -> Math.round((a.toDouble() * n + b) / (n + 1)).toInt()
-                }
-                m[key] = if (old == null) GridStat(
-                    lat, lon, u.s.mcc, u.s.mnc, u.s.operatorName, u.s.rat,
-                    u.s.rsrp, u.s.rsrq, u.s.sinr, 1
-                ) else old.copy(
-                    avgRsrp = avg(old.avgRsrp, u.s.rsrp, old.samples)!!,
-                    avgRsrq = avg(old.avgRsrq, u.s.rsrq, old.samples),
-                    avgSinr = avg(old.avgSinr, u.s.sinr, old.samples),
-                    samples = old.samples + 1
-                )
-            }
-            _localCells.value = m
-        }
-
         fun start(ctx: Context) =
             ctx.startForegroundService(Intent(ctx, RecorderService::class.java))
 
@@ -95,8 +65,7 @@ class RecorderService : Service() {
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private val queue = mutableListOf<Upload>()
-    private val lock = Mutex()
+    private val uploadLock = Mutex()
     private lateinit var reader: SignalReader
     private val fused by lazy { LocationServices.getFusedLocationProviderClient(this) }
 
@@ -114,6 +83,7 @@ class RecorderService : Service() {
     override fun onCreate() {
         super.onCreate()
         reader = SignalReader(this)
+        LocalStore.init(this)
         createChannel()
     }
 
@@ -161,40 +131,41 @@ class RecorderService : Service() {
         val key = lat + lon + samples.joinToString { "${it.mcc}${it.mnc}${it.rat}${it.rsrp}" }
         val newRows = if (key == lastKey) emptyList() else samples.map { Upload(lat, lon, it) }
         lastKey = key
-        addLocal(newRows)
+        LocalStore.add(newRows)   // saved on the phone first
 
-        val size = lock.withLock {
-            queue += newRows
-            queue.size
-        }
+        val pending = LocalStore.pendingCount.value
         _status.value = _status.value.copy(
             latest = samples,
             recorded = _status.value.recorded + newRows.size,
-            pending = size
+            pending = pending
         )
         updateNotification(samples)
-        if (size >= BATCH) flush()
+        if (pending >= BATCH) flush()
     }
 
+    /** Uploads saved rows (oldest first) and removes them from the phone's queue once stored. */
     private suspend fun flush() {
-        val batch = lock.withLock { queue.toList().also { queue.clear() } }
-        if (batch.isEmpty()) return
-        if (!SupabaseApi.isConfigured) {
-            // Offline mode: the data stays on this phone's map only.
-            _status.value = _status.value.copy(pending = 0, lastError = null)
-            return
+        if (!SupabaseApi.isConfigured) return          // offline mode: everything stays on the phone
+        if (!uploadLock.tryLock()) return
+        try {
+            while (true) {
+                val batch = LocalStore.peekPending(500)
+                if (batch.isEmpty()) break
+                val ok = SupabaseApi.upload(batch)
+                if (!ok) {
+                    _status.value = _status.value.copy(lastError = getString(R.string.err_upload))
+                    break
+                }
+                LocalStore.dropPending(batch.size)
+                _status.value = _status.value.copy(
+                    uploaded = _status.value.uploaded + batch.size,
+                    pending = LocalStore.pendingCount.value,
+                    lastError = null
+                )
+            }
+        } finally {
+            uploadLock.unlock()
         }
-        val ok = SupabaseApi.upload(batch)
-        if (!ok) {
-            // Keep data for the next try, but cap memory use.
-            lock.withLock { queue.addAll(0, batch); while (queue.size > 2000) queue.removeAt(0) }
-        }
-        val pending = lock.withLock { queue.size }
-        _status.value = _status.value.copy(
-            uploaded = _status.value.uploaded + if (ok) batch.size else 0,
-            pending = pending,
-            lastError = if (ok) null else getString(R.string.err_upload)
-        )
     }
 
     override fun onDestroy() {

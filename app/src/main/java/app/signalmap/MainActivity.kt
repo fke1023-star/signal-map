@@ -72,6 +72,7 @@ class MainActivity : AppCompatActivity() {
         Configuration.getInstance().load(this, getSharedPreferences("osmdroid", MODE_PRIVATE))
         Configuration.getInstance().userAgentValue = "$packageName/${BuildConfig.VERSION_NAME}"
 
+        LocalStore.init(this)
         b = ActivityMainBinding.inflate(layoutInflater)
         setContentView(b.root)
 
@@ -90,7 +91,7 @@ class MainActivity : AppCompatActivity() {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch { RecorderService.status.collect { renderStatus(it) } }
                 launch {
-                    RecorderService.localCells.collect {
+                    LocalStore.cells.collect {
                         refreshOperators()
                         redraw()
                     }
@@ -178,7 +179,7 @@ class MainActivity : AppCompatActivity() {
 
     /** Server data, with this phone's own cells filling the gaps (or everything, when offline). */
     private fun allCells(): Collection<GridStat> {
-        val merged = HashMap<String, GridStat>(RecorderService.localCells.value)
+        val merged = HashMap<String, GridStat>(LocalStore.cells.value)
         merged.putAll(serverCells)
         return merged.values
     }
@@ -336,23 +337,22 @@ class MainActivity : AppCompatActivity() {
     private fun renderStatus(s: RecorderStatus) {
         b.recordButton.setText(if (s.running) R.string.stop else R.string.start)
         b.recordButton.setIconResource(if (s.running) R.drawable.ic_stop else R.drawable.ic_record)
-        if (!s.running && s.recorded == 0) {
+        if (!s.running && s.recorded == 0 && LocalStore.cells.value.isEmpty()) {
             b.statusText.setText(R.string.status_idle)
             return
         }
-        val now = if (s.latest.isEmpty()) getString(R.string.no_signal) else s.latest.joinToString("\n") {
+        val now = if (!s.running) "" else if (s.latest.isEmpty()) getString(R.string.no_signal) else s.latest.joinToString("\n") {
             val tech = if (it.rat == "NR") "5G" else "4G"
             "${it.operatorName ?: it.mcc + "-" + it.mnc} $tech · RSRP ${it.rsrp} dBm" +
                     (it.sinr?.let { v -> " · SINR $v dB" } ?: "")
         }
         b.statusText.text = buildString {
-            append(now)
-            append("\n")
+            if (now.isNotEmpty()) append(now).append("\n")
             if (SupabaseApi.isConfigured) {
                 append(getString(R.string.status_counts, s.recorded, s.uploaded, s.pending))
                 s.lastError?.let { append("\n").append(it) }
             } else {
-                append(getString(R.string.status_local, s.recorded))
+                append(getString(R.string.status_local, LocalStore.pendingCount.value, LocalStore.cells.value.size))
             }
         }
         if (s.latest.isNotEmpty()) refreshOperators()
