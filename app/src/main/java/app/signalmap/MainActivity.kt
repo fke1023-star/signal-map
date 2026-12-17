@@ -114,7 +114,6 @@ class MainActivity : AppCompatActivity() {
             android.widget.PopupMenu(this, v).apply {
                 menu.add(0, 1, 0, R.string.speed_title)
                 menu.add(0, 2, 1, R.string.svc_title)
-                menu.add(0, 3, 2, R.string.svc_servers)
                 menu.add(0, 5, 2, R.string.it_title)
                 menu.add(0, 3, 3, R.string.svc_servers)
                 menu.add(0, 4, 4, R.string.svc_history)
@@ -156,6 +155,86 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+    }
+
+    // ---------------- quick network info card ----------------
+
+    private var infoMonitor: NetworkMonitor? = null
+    private var infoJob: Job? = null
+    private var infoExpanded = true
+    private var infoProbe: String = "–"
+    private var infoLastProbe = 0L
+    private var infoSample: SignalSample? = null
+
+    private fun startInfo() {
+        if (infoJob?.isActive == true) return
+        val m = NetworkMonitor(this).also { it.start(null) }
+        infoMonitor = m
+        infoJob = lifecycleScope.launch {
+            val reader = SignalReader(this@MainActivity)
+            while (true) {
+                m.pollServiceState(); m.updateMode()
+                val st = RecorderService.status.value
+                val samples = if (st.running && st.latest.isNotEmpty()) st.latest else reader.readAll()
+                val plmn = dataPlmn()
+                val s = samples.filter { "${it.mcc}-${it.mnc}" == plmn || plmn == null }
+                    .let { l -> l.firstOrNull { it.rat == "NR" } ?: l.firstOrNull() }
+                // Probe: use the recorder's when it runs, else our own every 15 s.
+                if (st.running && st.lastProbeMs != null) infoProbe = "${st.lastProbeMs} ms"
+                else if (System.currentTimeMillis() - infoLastProbe > 15_000 && m.network != null) {
+                    infoLastProbe = System.currentTimeMillis()
+                    val r = m.probe()
+                    infoProbe = if (r.ok) "${r.ms} ms" else getString(R.string.info_probe_fail)
+                } else if (m.network == null) infoProbe = getString(R.string.info_no_data)
+                infoSample = s
+                renderInfo(m, s)
+                delay(3_000)
+            }
+        }
+    }
+
+    private fun stopInfo() {
+        infoJob?.cancel(); infoJob = null
+        infoMonitor?.stop(); infoMonitor = null
+    }
+
+    private fun shortReg(r: RegState?) = when (r?.state) {
+        null -> "–"
+        "registered" -> getString(R.string.reg_registered)
+        "registered-roaming" -> getString(R.string.reg_roaming)
+        "searching" -> getString(R.string.reg_searching)
+        else -> getString(R.string.reg_denied)
+    }
+
+    private fun renderInfo(m: NetworkMonitor, s: SignalSample?) {
+        val op = s?.operatorName ?: s?.let { "${it.mcc}-${it.mnc}" } ?: "–"
+        b.infoHead.text = getString(R.string.info_head, op, modeLabel(m.mode), if (infoExpanded) "▾" else "▸")
+        if (!infoExpanded) { b.infoBody.visibility = View.GONE; return }
+        b.infoBody.visibility = View.VISIBLE
+        val pdu = m.pdu()
+        b.infoBody.text = buildString {
+            append("PS ").append(shortReg(m.ps)).append(" · CS ").append(shortReg(m.cs)).append("\n")
+            s?.let {
+                append("RSRP ${it.rsrp}")
+                it.rsrq?.let { v -> append(" · RSRQ $v") }
+                it.sinr?.let { v -> append(" · SINR $v") }
+                append("\n")
+            }
+            m.cell?.let { append(it.desc).append("\n") }
+            append(pdu?.let { "${it.stack} · MTU ${if (it.mtu > 0) it.mtu else "–"}" } ?: "PDU –")
+            append(" · ").append(getString(R.string.info_probe)).append(" ").append(infoProbe)
+            ClockSync.last.value?.let { append("\n").append(getString(R.string.info_clock, it.offsetMs)) }
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        startInfo()
+    }
+
+    override fun onStop() {
+        stopInfo()
+        super.onStop()
     }
 
     override fun onResume() {
@@ -410,7 +489,6 @@ class MainActivity : AppCompatActivity() {
         b.detailsButton.setOnClickListener { v ->
             android.widget.PopupMenu(this, v).apply {
                 menu.add(0, 1, 0, R.string.timeline_title)
-                menu.add(0, 2, 1, R.string.details_title)
                 menu.add(0, 3, 2, R.string.mark_title)
                 menu.add(0, 4, 3, R.string.export_session)
                 menu.add(0, 5, 4, R.string.export_day)
@@ -429,6 +507,12 @@ class MainActivity : AppCompatActivity() {
             }.show()
         }
         b.markButton.setOnClickListener { showMarkDialog() }
+        b.infoHead.setOnClickListener {
+            infoExpanded = !infoExpanded
+            infoMonitor?.let { m -> renderInfo(m, infoSample) }
+        }
+        b.infoBody.setOnClickListener { showDetails() }
+        b.infoCard.setOnClickListener { showDetails() }
         b.metricGroup.check(R.id.metricCoverage)
         b.metricGroup.addOnButtonCheckedListener { _, id, checked ->
             if (!checked) return@addOnButtonCheckedListener

@@ -176,4 +176,10 @@
         <item>通话回落（CSFB / EPS Fallback / SRVCC）</item>
         <item>空闲→连接态时延（Service Request）</item>
     </string-array>
+    <string name="info_title">网络信息</string>
+    <string name="info_head">%1$s · %2$s  %3$s</string>
+    <string name="info_probe">数据</string>
+    <string name="info_probe_fail">失败</string>
+    <string name="info_no_data">无移动数据</string>
+    <string name="info_clock">时钟偏差 %1$+d ms · 点击查看详情</string>
 </resources>

@@ -176,4 +176,10 @@
         <item>Call fallback (CSFB / EPS Fallback / SRVCC)</item>
         <item>Idle → connected delay (Service Request)</item>
     </string-array>
+    <string name="info_title">Network</string>
+    <string name="info_head">%1$s · %2$s  %3$s</string>
+    <string name="info_probe">data</string>
+    <string name="info_probe_fail">FAIL</string>
+    <string name="info_no_data">no mobile data</string>
+    <string name="info_clock">clock offset %1$+d ms · tap for details</string>
 </resources>
