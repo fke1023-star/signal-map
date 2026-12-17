@@ -182,4 +182,5 @@
     <string name="info_probe_fail">FAIL</string>
     <string name="info_no_data">no mobile data</string>
     <string name="info_clock">clock offset %1$+d ms · tap for details</string>
+    <string name="svc_cfg_https">HTTPS URLs (comma separated, each tested)</string>
 </resources>

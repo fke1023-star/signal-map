@@ -26,8 +26,10 @@ import kotlin.random.Random
 
 /** Servers used by the service tests (editable in the app). */
 data class ServiceConfig(
-    val httpUrl: String = "http://www.example.com/",
-    val httpsUrl: String = "https://www.wikipedia.org/",
+    // Plain-HTTP test site that never redirects to HTTPS.
+    val httpUrl: String = "http://httpforever.com/",
+    // One or more HTTPS pages, comma separated: each is tested on its own.
+    val httpsUrl: String = "https://www.google.com/,https://x.com/",
     val downloadUrl: String = "https://speed.cloudflare.com/__down?bytes=100000000",
     val ftpHost: String = "speedtest.tele2.net",
     val ftpUser: String = "anonymous",
@@ -47,7 +49,9 @@ data class ServiceConfig(
             val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             val d = ServiceConfig()
             return ServiceConfig(
-                p.getString("httpUrl", d.httpUrl)!!, p.getString("httpsUrl", d.httpsUrl)!!,
+                // Old defaults (example.com / wikipedia.org) move to the new ones.
+                p.getString("httpUrl", d.httpUrl)!!.let { if (it == "http://www.example.com/") d.httpUrl else it },
+                p.getString("httpsUrl", d.httpsUrl)!!.let { if (it == "https://www.wikipedia.org/") d.httpsUrl else it },
                 p.getString("downloadUrl", d.downloadUrl)!!,
                 p.getString("ftpHost", d.ftpHost)!!, p.getString("ftpUser", d.ftpUser)!!,
                 p.getString("ftpPass", d.ftpPass)!!, p.getString("ftpFile", d.ftpFile)!!,
@@ -118,7 +122,9 @@ class ServiceTests(private val context: Context) {
             val tests: List<Pair<String, () -> ServiceResult>> = listOf(
                 "DNS" to { dnsTest(net, cfg) },
                 "HTTP" to { web(net, "HTTP", cfg.httpUrl) },
-                "HTTPS" to { web(net, "HTTPS", cfg.httpsUrl) },
+            ) + cfg.httpsUrl.split(',', ' ', ';').map { it.trim() }.filter { it.isNotEmpty() }.map { u ->
+                "HTTPS" to { web(net, "HTTPS", u) }
+            } + listOf<Pair<String, () -> ServiceResult>>(
                 "HTTP_DL" to { httpDownload(net, cfg.downloadUrl) },
                 "FTP_DL" to { ftpDownload(net, cfg) },
                 "FTP_UL" to { ftpUpload(net, cfg) },
@@ -172,7 +178,11 @@ class ServiceTests(private val context: Context) {
         val tm = Timing()
         val c = client(net, tm)
         try {
-            c.newCall(Request.Builder().url(url).header("Cache-Control", "no-cache").build()).execute().use { resp ->
+            val host = try { java.net.URI(url).host } catch (e: Exception) { url }
+            // Browser-like user agent: some sites (e.g. x.com) answer non-browsers differently.
+            c.newCall(Request.Builder().url(url).header("Cache-Control", "no-cache")
+                .header("User-Agent", "Mozilla/5.0 (Linux; Android ${android.os.Build.VERSION.RELEASE}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36")
+                .build()).execute().use { resp ->
                 val bytes = resp.body?.bytes()?.size?.toLong() ?: 0L
                 val end = System.nanoTime()
                 val tcpEnd = if (tm.tlsStart > 0) tm.tlsStart else tm.connEnd
@@ -184,7 +194,8 @@ class ServiceTests(private val context: Context) {
                     ttfbMs = tm.ms(tm.reqStart, tm.firstByte),
                     totalMs = tm.ms(tm.start, end),
                     bytes = bytes,
-                    protocol = tm.protocol?.toString()
+                    protocol = tm.protocol?.toString(),
+                    detail = host + (resp.request.url.host.takeIf { it != host }?.let { " → $it" } ?: "")
                 )
             }
         } finally {

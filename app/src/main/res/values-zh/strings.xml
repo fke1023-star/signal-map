@@ -182,4 +182,5 @@
     <string name="info_probe_fail">失败</string>
     <string name="info_no_data">无移动数据</string>
     <string name="info_clock">时钟偏差 %1$+d ms · 点击查看详情</string>
+    <string name="svc_cfg_https">HTTPS URL（可填多个，逗号分隔，分别测试）</string>
 </resources>

@@ -1088,7 +1088,7 @@ class MainActivity : AppCompatActivity() {
         }
         val dns = field(getString(R.string.svc_cfg_dns), c.dnsDomains)
         val http = field("HTTP URL", c.httpUrl)
-        val https = field("HTTPS URL", c.httpsUrl)
+        val https = field(getString(R.string.svc_cfg_https), c.httpsUrl)
         val dl = field(getString(R.string.svc_cfg_dl), c.downloadUrl)
         val ftpHost = field("FTP host", c.ftpHost)
         val ftpUser = field("FTP user", c.ftpUser)
