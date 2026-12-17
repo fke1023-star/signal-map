@@ -22,7 +22,7 @@ data class Sample(val t: Long, val ok: Boolean, val ms: Int)
 /** Something to draw as a vertical line on the graph (mode change, cell change). */
 data class GraphMark(val t: Long, val label: String)
 
-enum class Scenario { LEGACY_RT, SA_RT, MOBILITY, CALL, SR }
+enum class Scenario { LEGACY_RT, SA_RT, MOBILITY, CALL, SR, VOLTE }
 
 /**
  * Interworking test runner. The phone cannot trigger most inter-RAT procedures itself, so the
@@ -42,7 +42,10 @@ class InteropRunner(private val ctx: Context, private val scope: CoroutineScope)
         val marks: List<GraphMark> = emptyList(),
         val running: Boolean = false,
         val summary: String? = null,
-        val showSettingsButtons: Boolean = false
+        val showSettingsButtons: Boolean = false,
+        val actionLabel: String? = null,     // VoLTE: "ringback heard" / "answered"
+        val dialerButton: Boolean = false,
+        val askOutcome: Boolean = false
     )
 
     private val _ui = MutableStateFlow(Ui())
@@ -196,6 +199,7 @@ class InteropRunner(private val ctx: Context, private val scope: CoroutineScope)
                     Scenario.MOBILITY -> mobility()
                     Scenario.CALL -> callTest()
                     Scenario.SR -> serviceRequest(rounds, idleSec)
+                    Scenario.VOLTE -> volteTest()
                 }
             } finally {
                 Timeline.add(Kind.MARK, "Interworking test ended: $sc", monitor.mode)
@@ -223,6 +227,133 @@ class InteropRunner(private val ctx: Context, private val scope: CoroutineScope)
     private suspend fun save(test: String, ok: Boolean, detail: String, totalMs: Int? = null) {
         ServiceStore.add(ctx, ServiceResult(test, ok, if (ok) null else "see detail", totalMs = totalMs, detail = detail),
             null, null, null, null, monitor.mode, null)
+    }
+
+    // ---------- VoLTE manual MO call ----------
+
+    @Volatile private var userMarks = 0
+    @Volatile private var ringAt = 0L
+    @Volatile private var answerAt = 0L
+    @Volatile private var outcome: String? = null
+
+    /** Tester taps: 1st = ringback heard, 2nd = called party answered. */
+    fun userAction() {
+        if (callStartAt == 0L || callEndAt > callStartAt) return
+        val now = System.currentTimeMillis()
+        when (userMarks) {
+            0 -> { ringAt = now; mark("ringback"); log("Ringback heard ${now - callStartAt} ms after dialling") }
+            1 -> { answerAt = now; mark("answered"); log("Answered ${now - callStartAt} ms after dialling") }
+        }
+        userMarks++
+        _ui.value = _ui.value.copy(actionLabel = if (userMarks == 1) s(R.string.it_volte_answered) else null)
+    }
+
+    fun setOutcome(o: String) { outcome = o }
+
+    private fun services(r: RegState?) = r?.let { "${it.state}${if (it.rat.isNotEmpty()) " ${it.rat}" else ""}${if (it.services.isNotEmpty()) " [${it.services}]" else ""}" } ?: "?"
+
+    private suspend fun volteTest() {
+        stopRequested = false
+        val reader = SignalReader(ctx)
+        monitor.pollServiceState()
+        val modeBefore = monitor.mode
+        val voiceBefore = monitor.voiceRat()
+        val ims = monitor.imsVisible()
+        val sig = reader.readAll().firstOrNull()
+        log(buildString {
+            append("Before call: data ${label(modeBefore)} · voice RAT ${voiceBefore.ifEmpty { "?" }}")
+            append("\nPS ${services(monitor.ps)} · CS ${services(monitor.cs)}")
+            if (monitor.ps?.services?.contains("VOICE") == true) append("\n→ PS domain lists VOICE: network likely signals IMS voice over PS (VoPS)")
+            append("\nIMS PDN: ").append(when (ims) { true -> "visible (established)"; false -> "not visible to apps (normal on Android)"; null -> "?" })
+            sig?.let { append("\nRSRP ${it.rsrp}${it.sinr?.let { v -> " · SINR $v" } ?: ""}") }
+            monitor.cell?.let { append("\n${it.desc}") }
+        })
+        callStartAt = 0; callEndAt = 0; userMarks = 0; ringAt = 0; answerAt = 0; outcome = null
+        instruct(s(R.string.it_volte_dial), settings = false)
+        _ui.value = _ui.value.copy(dialerButton = true, actionLabel = null)
+        val t0 = System.currentTimeMillis()
+        while (callStartAt == 0L) {
+            if (stopRequested || System.currentTimeMillis() - t0 > 300_000) { finish(null); return }
+            delay(200)
+        }
+        val start = callStartAt
+        val modeAtCall = monitor.mode
+        val cellsAtStart = cellChanges
+        instruct(s(R.string.it_volte_in_call), settings = false)
+        _ui.value = _ui.value.copy(dialerButton = false, actionLabel = s(R.string.it_volte_ringback))
+        val voiceSeq = mutableListOf<Pair<Long, String>>()
+        val modeSeq = mutableListOf<Pair<Long, String>>()
+        val rsrp = mutableListOf<Int>(); val sinr = mutableListOf<Int>()
+        var lastSig = 0L
+        while (callEndAt <= start && !stopRequested) {
+            val now = System.currentTimeMillis()
+            val v = monitor.voiceRat()
+            if (voiceSeq.lastOrNull()?.second != v) { voiceSeq += now to v; if (voiceSeq.size > 1) mark("voice $v") }
+            monitor.updateMode()
+            if (modeSeq.lastOrNull()?.second != monitor.mode) modeSeq += now to monitor.mode
+            if (now - lastSig > 2_000) {
+                lastSig = now
+                reader.readAll().firstOrNull()?.let { s -> rsrp += s.rsrp; s.sinr?.let { sinr += it } }
+            }
+            delay(300)
+        }
+        val end = if (callEndAt > start) callEndAt else System.currentTimeMillis()
+        _ui.value = _ui.value.copy(actionLabel = null)
+        instruct(s(R.string.it_after_call), settings = false)
+        var returnMs: Long? = null
+        val changedDuring = modeSeq.any { it.second != modeBefore }
+        if (changedDuring || monitor.mode != modeBefore) {
+            while (System.currentTimeMillis() - end < 60_000 && !stopRequested) {
+                monitor.updateMode()
+                if (monitor.mode == modeBefore) { returnMs = System.currentTimeMillis() - end; break }
+                delay(200)
+            }
+        }
+        // data continuity during the call
+        val sm = synchronized(samples) { samples.filter { it.t in start..end } }
+        val okPct = if (sm.isEmpty()) null else sm.count { it.ok } * 100 / sm.size
+        val gap = longestGap(start, end)
+
+        val rats = voiceSeq.map { it.second }.filter { it.isNotEmpty() }
+        val firstRat = voiceSeq.firstOrNull { System.currentTimeMillis() > 0 && it.second.isNotEmpty() }?.second
+        val legacy = setOf("2G", "3G")
+        val type = when {
+            rats.contains("IWLAN") -> "VoWiFi"
+            modeBefore == Mode.SA && modeSeq.any { it.second in setOf(Mode.LTE, Mode.NSA) } && rats.none { it in legacy } -> "EPS Fallback → VoLTE"
+            firstRat == "NR" && rats.none { it in legacy } -> "VoNR"
+            firstRat == "LTE" && rats.none { it in legacy } -> "VoLTE"
+            firstRat == "LTE" && rats.any { it in legacy } -> "VoLTE → SRVCC to CS (${rats.last()})"
+            firstRat in legacy && modeBefore in setOf(Mode.LTE, Mode.NSA, Mode.SA) -> "CSFB (CS voice on $firstRat) — not VoLTE"
+            firstRat in legacy -> "CS voice on $firstRat — not VoLTE"
+            else -> "unknown (voice RAT not reported)"
+        }
+
+        _ui.value = _ui.value.copy(askOutcome = true)
+        val waitO = System.currentTimeMillis()
+        while (outcome == null && System.currentTimeMillis() - waitO < 120_000 && !stopRequested) delay(200)
+        _ui.value = _ui.value.copy(askOutcome = false)
+
+        val sum = buildString {
+            append("Call type: $type")
+            append("\nVoice RAT sequence: ${voiceSeq.joinToString(" → ") { it.second.ifEmpty { "?" } }}")
+            append("\nData mode: ${label(modeBefore)} before → ${modeSeq.joinToString(" → ") { label(it.second) }} during")
+            append("\nDuration ${(end - start) / 1000} s (from dialling)")
+            if (ringAt > 0) append(" · ringback after ${ringAt - start} ms")
+            if (answerAt > 0) append(" · answered after ${answerAt - start} ms")
+            append(" (manual taps, ±0.5 s)")
+            append("\nData during call: ${okPct?.let { "$it% probes OK" } ?: "–"}, longest gap $gap ms")
+            if (rsrp.isNotEmpty()) append("\nRSRP min ${rsrp.min()} / avg ${rsrp.average().toInt()}")
+            if (sinr.isNotEmpty()) append(" · SINR min ${sinr.min()} / avg ${sinr.average().toInt()}")
+            append(" · ${cellChanges - cellsAtStart} handover(s) during call")
+            returnMs?.let { append("\nBack to ${label(modeBefore)} ${it} ms after hang-up") }
+                ?: if (changedDuring) append("\nNOT back to ${label(modeBefore)} within 60 s") else Unit
+            append("\nResult (tester): ${outcome ?: "not given"}")
+        }
+        log(sum)
+        val good = (type.startsWith("VoLTE") && !type.contains("SRVCC") || type == "VoNR" || type.startsWith("EPS")) &&
+                (outcome == null || outcome == s(R.string.it_outcome_ok))
+        save("VOLTE_MO", good, sum, (end - start).toInt())
+        finish("VoLTE MO: $type · ${outcome ?: "result not given"}")
     }
 
     // ---------- scenarios ----------

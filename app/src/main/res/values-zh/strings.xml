@@ -175,6 +175,7 @@
         <item>移动中切换（数据中断）</item>
         <item>通话回落（CSFB / EPS Fallback / SRVCC）</item>
         <item>空闲→连接态时延（Service Request）</item>
+        <item>VoLTE 主叫测试</item>
     </string-array>
     <string name="info_title">网络信息</string>
     <string name="info_head">%1$s · %2$s  %3$s</string>
@@ -183,4 +184,20 @@
     <string name="info_no_data">无移动数据</string>
     <string name="info_clock">时钟偏差 %1$+d ms · 点击查看详情</string>
     <string name="svc_cfg_https">HTTPS URL（可填多个，逗号分隔，分别测试）</string>
+    <string name="it_volte_title">VoLTE 主叫测试</string>
+    <string name="it_volte_dial">现在用手机拨号盘拨打电话（确保 VoLTE 开关已打开，最好拨一个会接听的号码），通话 20 秒以上。</string>
+    <string name="it_volte_in_call">通话中 · 听到回铃音时点一下按钮，对方接通时再点一下。结束后挂断。</string>
+    <string name="it_volte_ringback">听到回铃</string>
+    <string name="it_volte_answered">对方接通</string>
+    <string name="it_volte_open_dialer">打开拨号盘</string>
+    <string name="it_outcome_title">这次通话结果？</string>
+    <string name="it_outcome_ok">正常，主动挂断</string>
+    <string name="it_outcome_skip">未填写</string>
+    <string-array name="it_outcomes">
+        <item>正常，主动挂断</item>
+        <item>掉话</item>
+        <item>未接通 / 忙</item>
+        <item>接通但无声或单通</item>
+        <item>语音质量差</item>
+    </string-array>
 </resources>

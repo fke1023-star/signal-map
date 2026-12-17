@@ -114,6 +114,7 @@ class MainActivity : AppCompatActivity() {
             android.widget.PopupMenu(this, v).apply {
                 menu.add(0, 1, 0, R.string.speed_title)
                 menu.add(0, 2, 1, R.string.svc_title)
+                menu.add(0, 7, 1, R.string.it_volte_title)
                 menu.add(0, 5, 2, R.string.it_title)
                 menu.add(0, 3, 3, R.string.svc_servers)
                 menu.add(0, 4, 4, R.string.svc_history)
@@ -126,6 +127,8 @@ class MainActivity : AppCompatActivity() {
                         4 -> showHistory()
                         5 -> chooseInterop()
                         6 -> openEngineeringMenu()
+                        7 -> if (hasLocation()) runInterop(Scenario.VOLTE, 1, 0) else
+                            permLauncher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.READ_PHONE_STATE))
                     }
                     true
                 }
@@ -720,8 +723,15 @@ class MainActivity : AppCompatActivity() {
         pos.setOnClickListener {
             if (runner.ui.value.running) runner.stop() else { runner.close(); dialog.dismiss() }
         }
-        neu.setOnClickListener { openNetworkSettings() }
-        neg.setOnClickListener { openEngineeringMenu() }
+        neu.setOnClickListener {
+            if (runner.ui.value.dialerButton) {
+                try { startActivity(android.content.Intent(android.content.Intent.ACTION_DIAL)) } catch (e: Exception) { }
+            } else openNetworkSettings()
+        }
+        neg.setOnClickListener {
+            if (runner.ui.value.actionLabel != null) runner.userAction() else openEngineeringMenu()
+        }
+        var outcomeAsked = false
         val job = lifecycleScope.launch {
             runner.ui.collect { u ->
                 instr.text = u.instruction
@@ -732,8 +742,19 @@ class MainActivity : AppCompatActivity() {
                     u.summary?.let { append("\n\n").append(getString(R.string.it_summary)).append("\n").append(it) }
                     if (!u.running && u.lines.isNotEmpty()) append("\n\n").append(getString(R.string.it_saved))
                 }
-                neu.visibility = if (u.showSettingsButtons) View.VISIBLE else View.GONE
-                neg.visibility = if (u.showSettingsButtons) View.VISIBLE else View.GONE
+                neu.visibility = if (u.showSettingsButtons || u.dialerButton) View.VISIBLE else View.GONE
+                neu.setText(if (u.dialerButton) R.string.it_volte_open_dialer else R.string.it_open_settings)
+                neg.visibility = if (u.showSettingsButtons || u.actionLabel != null) View.VISIBLE else View.GONE
+                if (u.actionLabel != null) neg.text = u.actionLabel else neg.setText(R.string.it_eng_menu)
+                if (u.askOutcome && !outcomeAsked) {
+                    outcomeAsked = true
+                    val opts = resources.getStringArray(R.array.it_outcomes)
+                    MaterialAlertDialogBuilder(this@MainActivity)
+                        .setTitle(R.string.it_outcome_title)
+                        .setItems(opts) { _, i -> runner.setOutcome(opts[i]) }
+                        .setOnCancelListener { runner.setOutcome(getString(R.string.it_outcome_skip)) }
+                        .show()
+                }
                 pos.setText(if (u.running) R.string.stop else R.string.it_close)
             }
         }

@@ -69,7 +69,7 @@ data class PduInfo(
 data class Egress(val ip: String, val org: String?, val city: String?, val country: String?)
 
 /** Registration of one domain (CS or PS) as Android reports it (Android 11+). */
-data class RegState(val domain: String, val state: String, val rat: String) {
+data class RegState(val domain: String, val state: String, val rat: String, val services: String = "") {
     override fun toString() = "$domain $state${if (rat.isNotEmpty()) " ($rat)" else ""}"
 }
 
@@ -155,7 +155,10 @@ class NetworkMonitor(private val context: Context) {
                 nri.isSearching -> "searching"
                 else -> "not-registered/denied"
             }
-            val r = RegState(domain, state, ratName(nri.accessNetworkTechnology))
+            val svc = nri.availableServices.joinToString("+") {
+                when (it) { 1 -> "VOICE"; 2 -> "DATA"; 3 -> "SMS"; 4 -> "VIDEO"; 5 -> "EMERGENCY"; 6 -> "MMS"; else -> "S$it" }
+            }
+            val r = RegState(domain, state, ratName(nri.accessNetworkTechnology), svc)
             val old = if (domain == "CS") cs else ps
             if (r != old) {
                 if (domain == "CS") cs = r else ps = r
@@ -172,6 +175,13 @@ class NetworkMonitor(private val context: Context) {
             listener?.onCellChanged(old, c)
         }
     }
+
+    /** Whether an IMS PDN/PDU session is visible to this app (Android usually hides it from normal apps). */
+    fun imsVisible(): Boolean? = try {
+        @Suppress("DEPRECATION")
+        val nets = cm?.allNetworks ?: emptyArray()
+        nets.any { n -> cm?.getNetworkCapabilities(n)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_IMS) == true }
+    } catch (e: Exception) { null }
 
     @SuppressLint("MissingPermission")
     fun voiceRat(): String = try { ratName(tm?.voiceNetworkType ?: 0) } catch (e: SecurityException) { "" }

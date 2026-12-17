@@ -175,6 +175,7 @@
         <item>Handover while moving (data gaps)</item>
         <item>Call fallback (CSFB / EPS Fallback / SRVCC)</item>
         <item>Idle → connected delay (Service Request)</item>
+        <item>VoLTE call test (MO)</item>
     </string-array>
     <string name="info_title">Network</string>
     <string name="info_head">%1$s · %2$s  %3$s</string>
@@ -183,4 +184,20 @@
     <string name="info_no_data">no mobile data</string>
     <string name="info_clock">clock offset %1$+d ms · tap for details</string>
     <string name="svc_cfg_https">HTTPS URLs (comma separated, each tested)</string>
+    <string name="it_volte_title">VoLTE call test (MO)</string>
+    <string name="it_volte_dial">Make a call now from the phone’s dialler with VoLTE on (any number, ideally one that answers). Keep it 20 s or more.</string>
+    <string name="it_volte_in_call">Call in progress · tap the button when you hear ringback, then again when answered. Hang up when done.</string>
+    <string name="it_volte_ringback">Ringback heard</string>
+    <string name="it_volte_answered">Answered</string>
+    <string name="it_volte_open_dialer">Open dialler</string>
+    <string name="it_outcome_title">How did the call go?</string>
+    <string name="it_outcome_ok">Normal, hung up myself</string>
+    <string name="it_outcome_skip">not given</string>
+    <string-array name="it_outcomes">
+        <item>Normal, hung up myself</item>
+        <item>Call dropped</item>
+        <item>Did not connect / busy</item>
+        <item>Connected, but no or one-way audio</item>
+        <item>Poor audio quality</item>
+    </string-array>
 </resources>
