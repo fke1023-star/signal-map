@@ -22,22 +22,47 @@ jobs:
         with:
           gradle-version: "8.7"
 
-      - name: Build debug APK
+      - name: Prepare signing key
+        env:
+          KS: ${{ secrets.SIGNING_KEYSTORE_B64 }}
+          PW: ${{ secrets.SIGNING_PASSWORD }}
+        run: |
+          if [ -n "$KS" ] && [ -n "$PW" ]; then
+            echo "$KS" | base64 -d > "$RUNNER_TEMP/release.jks"
+            echo "SIGNING_KEYSTORE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+            echo "SIGNING_PASSWORD=$PW" >> "$GITHUB_ENV"
+            echo "KEY_KIND=fixed release key" >> "$GITHUB_ENV"
+          else
+            echo "KEY_KIND=TEMPORARY debug key (signing secrets not set)" >> "$GITHUB_ENV"
+          fi
+
+      - name: Build APK
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
-        run: gradle assembleDebug --no-daemon
+        run: gradle assembleRelease --no-daemon
+
+      - name: Collect APK and show its certificate
+        run: |
+          mkdir -p dist
+          cp app/build/outputs/apk/release/app-release.apk dist/SignalMap.apk
+          cp dist/SignalMap.apk dist/app-debug.apk   # same file under the old name, so old links / QR codes keep working
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$BT/apksigner" verify --print-certs dist/SignalMap.apk | tee cert.txt
+          echo "Signed with: $KEY_KIND"
 
       - uses: actions/upload-artifact@v4
         with:
           name: SignalMap-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: dist/SignalMap.apk
 
       - name: Publish APK as a release
         if: github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}
-          name: Signal Map build ${{ github.run_number }}
-          files: app/build/outputs/apk/debug/app-debug.apk
+          name: Signal Map build ${{ github.run_number }} (${{ env.KEY_KIND }})
+          files: |
+            dist/SignalMap.apk
+            dist/app-debug.apk
           make_latest: true

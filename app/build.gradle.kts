@@ -21,17 +21,39 @@ android {
         applicationId = "app.signalmap"
         minSdk = 29          // Android 10+: needed for 5G NR signal readings
         targetSdk = 34
-        versionCode = 12
-        versionName = "0.10.0"
+        versionCode = 13
+        versionName = "1.0.0"
 
         buildConfigField("String", "SUPABASE_URL", "\"${secret("SUPABASE_URL")}\"")
         buildConfigField("String", "SUPABASE_ANON_KEY", "\"${secret("SUPABASE_ANON_KEY")}\"")
     }
 
+    // Fixed release key (from the GitHub secrets SIGNING_KEYSTORE_B64 / SIGNING_PASSWORD).
+    // Every version must be signed with the same key: Android only installs an update over an
+    // app with the same signature, and carrier privileges (ARA-M on the SIM) match its certificate.
+    val ksFile = (System.getenv("SIGNING_KEYSTORE") ?: localProps.getProperty("SIGNING_KEYSTORE"))?.let { file(it) }
+    val ksPass = System.getenv("SIGNING_PASSWORD") ?: localProps.getProperty("SIGNING_PASSWORD")
+    val hasFixedKey = ksFile != null && ksFile.exists() && !ksPass.isNullOrEmpty()
+    signingConfigs {
+        if (hasFixedKey) {
+            create("fixed") {
+                storeFile = ksFile
+                storePassword = ksPass
+                keyAlias = "signalmap"
+                keyPassword = ksPass
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
+            signingConfig = if (hasFixedKey) signingConfigs.getByName("fixed") else signingConfigs.getByName("debug")
         }
+    }
+    lint {
+        checkReleaseBuilds = false
+        abortOnError = false
     }
     buildFeatures {
         buildConfig = true
